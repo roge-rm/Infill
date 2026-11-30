@@ -1,6 +1,6 @@
 # Infill
 
-Infill is a city builder for Android 8.1 or newer. It also runs in a [browser](https://hunke.ws/fdroid/play/infill/), on Linux and on Windows. See [Installing](#installing).
+Infill is a city builder for Android 8.1 or newer. It also runs in a [browser](https://play.hunke.ws/infill/), on Linux and on Windows. See [Installing](#installing).
 
 Help your city grow outwards and then inwards again when you hit the city limits. As time and technology advance your city will too, and you'll have to replace old things with new to keep up with the times. Everything ages and must be replaced, people resist change but demand more from you, pollution and traffic take their toll but solutions can be found... for most problems. I tried to make the game about what it takes to run a city and deal with problems inside it and outside it.
 
@@ -91,7 +91,7 @@ The whole manual is in the game, under Help, and the book button on most windows
 
 On Android, add [my F-Droid repo](https://hunke.ws/fdroid/repo?fingerprint=80438B253C257BCCE05CDCB9E3AC9B6174C2250659962B14FCBE7F32FD42D53E), then search for Infill. F-Droid offers new versions as updates. You can also get an APK from [Releases](https://github.com/roge-rm/Infill/releases). It needs Android 8.1 or newer.
 
-You can also play it in a [browser](https://hunke.ws/fdroid/play/infill/).
+You can also play it in a [browser](https://play.hunke.ws/infill/).
 
 ### Linux
 
