@@ -46,7 +46,7 @@ Chaque mois, la ville perçoit les taxes et paie l'entretien de tout ce que vous
 
 Chaque mois dure un jour et une nuit à l'écran. Le bouton dans la barre met en pause, et le bouton de vitesse à côté passe d'une vitesse à l'autre. Maintenez-le pour revenir à la vitesse normale. Quand une nouvelle ère arrive, la partie se met en pause et dit ce qu'elle apporte.
 
-La nuit, les fenêtres des bâtiments habités s'allument, moins nombreuses tard dans la nuit. Les réverbères passent du gaz à l'électricité, puis au sodium orangé et aux DEL blanches au fil des ères. Les phares, les feux et les sirènes se voient dans le noir.
+La nuit, les fenêtres des bâtiments habités s'allument, puis s'éteignent peu à peu au fil de la soirée et se rallument avant l'aube. Les réverbères passent du gaz à l'électricité, puis au sodium orangé et aux DEL blanches au fil des ères. Les phares, les feux et les sirènes se voient dans le noir.
 
 ## Enregistrer
 

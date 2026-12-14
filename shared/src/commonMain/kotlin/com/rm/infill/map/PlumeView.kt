@@ -36,6 +36,62 @@ internal fun plumesOf(city: City): Map<Int, Int> {
 }
 
 /**
+ * Eases each building's smoke in, out and between strengths as [plumesOf]
+ * changes, over [PLUME_RAMP] real seconds: the puffs come and go a few at a
+ * time. The first look at a town is taken as it is.
+ */
+internal class PlumeRamps {
+    private class Ramp(val fromCount: Float, val fromStrength: Float, val to: Int, val start: Double)
+
+    private val ramps = HashMap<Int, Ramp>()
+    private var last: Map<Int, Int>? = null
+
+    /** Takes how hard each building's going now, from [plumesOf], at the real clock [now]. */
+    fun update(going: Map<Int, Int>, now: Double) {
+        val before = last
+        last = going
+        ramps.entries.removeAll { now - it.value.start >= PLUME_RAMP }
+        if (before == null) return
+        for ((i, g) in going) if (before[i] != g) start(i, g, before, now)
+        for ((i, _) in before) if (i !in going) start(i, 0, before, now)
+    }
+
+    private fun start(i: Int, to: Int, before: Map<Int, Int>, now: Double) {
+        val was = before[i] ?: 0
+        ramps[i] = Ramp(countOf(i, was, now), strengthOf(i, was, now), to, now)
+    }
+
+    /** How many of a building's puffs show, 0 to 1, for [going] as [plumesOf] has it now (0 if it's not there). */
+    fun countOf(i: Int, going: Int, now: Double): Float {
+        val r = ramps[i] ?: return if (going > 0) 1f else 0f
+        val u = progress(r, now)
+        return r.fromCount + ((if (r.to > 0) 1f else 0f) - r.fromCount) * u
+    }
+
+    /** How hard a building's smoke looks to be going, 0 to 1. */
+    fun strengthOf(i: Int, going: Int, now: Double): Float {
+        val r = ramps[i] ?: return (going % CLEAN) / 100f
+        val u = progress(r, now)
+        // Coming or going, the smoke keeps the strength it has while it's there.
+        if (r.to == 0) return r.fromStrength
+        val to = (r.to % CLEAN) / 100f
+        return if (r.fromCount == 0f) to else r.fromStrength + (to - r.fromStrength) * u
+    }
+
+    /** Whether a building's smoke is cleaned up, as it's going now or was before it stopped. */
+    fun cleanOf(i: Int, going: Int): Boolean {
+        val r = ramps[i]
+        return if (r != null && r.to > 0) r.to >= CLEAN else going >= CLEAN
+    }
+
+    fun ramping(i: Int): Boolean = i in ramps
+
+    val any: Boolean get() = ramps.isNotEmpty()
+
+    private fun progress(r: Ramp, now: Double): Float = ((now - r.start) / PLUME_RAMP).toFloat().coerceIn(0f, 1f)
+}
+
+/**
  * Smoke and steam rising from the stacks on screen, leaning with the wind and
  * thinning as it goes, [puffs] at a time over each. The renderer says which
  * buildings in each chunk have stacks; [going] says how hard each is working.
@@ -49,8 +105,9 @@ internal fun DrawScope.drawPlumes(
     look: WeatherLook,
     time: Double,
     puffs: Int,
+    ramps: PlumeRamps? = null,
 ): Boolean {
-    if (going.isEmpty() || puffs <= 0) return false
+    if (going.isEmpty() && ramps?.any != true || puffs <= 0) return false
     val chunk = MapRenderer.CHUNK
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
@@ -68,9 +125,12 @@ internal fun DrawScope.drawPlumes(
         val stacks = renderer.plumes(cx, cy)
         for (k in stacks.indices step 2) {
             val i = stacks[k]
-            val g = going[i] ?: continue
-            val strength = (g % CLEAN) / 100f
-            val clean = g >= CLEAN
+            val g = going[i] ?: 0
+            if (g == 0 && ramps?.ramping(i) != true) continue
+            val count = ramps?.countOf(i, g, time) ?: 1f
+            if (count <= 0f) continue
+            val strength = ramps?.strengthOf(i, g, time) ?: ((g % CLEAN) / 100f)
+            val clean = ramps?.cleanOf(i, g) ?: (g >= CLEAN)
             val sprite = stacks[k + 1]
             val ax = i % map.width
             val ay = i / map.width
@@ -80,7 +140,7 @@ internal fun DrawScope.drawPlumes(
                 var kind = Atlas.plumes[p * 3]
                 if (kind == SOOT && clean) kind = SMOKE
                 val top = camera.tileToScreen(ax + Atlas.plumes[p * 3 + 1] / 32f, ay + Atlas.plumes[p * 3 + 2] / 32f, size)
-                plume(top, kind, strength, t, time, i * 7 + p, puffs, windX, windY)
+                plume(top, kind, strength, t, time, i * 7 + p, puffs, count, windX, windY)
             }
         }
     }
@@ -88,23 +148,26 @@ internal fun DrawScope.drawPlumes(
 }
 
 /** One stack's puffs, from [top] on screen, each rising and growing over its life and fading out. */
-private fun DrawScope.plume(top: Offset, kind: Int, strength: Float, t: Float, time: Double, seed: Int, puffs: Int, windX: Float, windY: Float) {
+private fun DrawScope.plume(top: Offset, kind: Int, strength: Float, t: Float, time: Double, seed: Int, puffs: Int, count: Float, windX: Float, windY: Float) {
     val colour = COLOURS[kind]
     val cloud = kind == CLOUD
     val size = if (cloud) 2.2f else 1f
     val alpha = ALPHAS[kind] * (0.6f + 0.4f * strength)
-    // Faster and higher the harder it's going.
-    val rate = 0.16f + 0.1f * strength
+    // Higher the harder it's going, at one rate, so a change of strength doesn't move the puffs along.
+    val rate = 0.21f
     val height = t * (if (cloud) 2.6f else 2.2f) * (0.6f + 0.4f * strength)
     // The clock's place in a puff's life, taken in Double so it stays exact.
     val now = (time * rate).mod(1.0).toFloat()
+    // Some of the puffs while it's starting or stopping, the last one fading.
+    val shown = count * puffs
     for (k in 0 until puffs) {
+        if (k >= shown) break
         val age = (now + k / puffs.toFloat() + unit(seed)) % 1f
         val lean = age * age * t * 1.6f
         val wobble = (unit(seed + k * 13) - 0.5f) * t * 0.08f
         val r = t * size * (0.05f + age * 0.2f)
         val at = Offset(top.x + windX * lean + wobble, top.y - age * height + windY * lean * 0.5f - r * 0.5f)
-        val a = alpha * (1f - age) * min(1f, age * 6f)
+        val a = alpha * (1f - age) * min(1f, age * 6f) * min(1f, shown - k)
         // A shaded underside, so a puff keeps its shape over snow and pale roofs.
         drawCircle(SHADES[kind], r, Offset(at.x + r * 0.2f, at.y + r * 0.25f), alpha = a * 0.6f)
         drawCircle(colour, r * 0.9f, at, alpha = a)
@@ -124,6 +187,9 @@ private const val CLEAN = 1000
 
 /** The least a station that's making anything at all shows. */
 private const val LEAST = 15
+
+/** Real seconds smoke takes to start, stop or change strength. */
+internal const val PLUME_RAMP = 3.0
 
 /** With tiles smaller than this on screen, in pixels, the puffs would be too small to see. */
 private const val MIN_TILE_PX = 6f

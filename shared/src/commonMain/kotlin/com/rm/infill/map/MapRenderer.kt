@@ -66,12 +66,34 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
     /** Whether the buildings' upper parts are baked apart, to go over what moves: on High. */
     val exact = graphics.level == GraphicsLevel.High
 
-    private class Entry(val cx: Int, val cy: Int, val level: Int, val baked: Baked, var used: Long, val version: Int, val lit: Boolean, val staffCount: Int) {
+    private class Entry(val cx: Int, val cy: Int, val level: Int, val spec: Int, val baked: Baked, var used: Long, val version: Int, val lit: Boolean, val staffCount: Int) {
         val image get() = baked.image
     }
 
     private val cache = HashMap<Long, Entry>()
     private var bytes = 0L
+
+    /** The cache's entries for each chunk and level, by [slot], for finding a stand-in without looking through the whole cache. */
+    private val slots = arrayOfNulls<ArrayList<Entry>>(((map.width + CHUNK - 1) / CHUNK) * ((map.height + CHUNK - 1) / CHUNK) * LEVELS)
+
+    private fun slot(cx: Int, cy: Int, level: Int) = (cy * chunksX + cx) * LEVELS + level
+
+    private fun put(k: Long, e: Entry) {
+        cache.put(k, e)?.let { unslot(it) }
+        val s = slot(e.cx, e.cy, e.level)
+        (slots[s] ?: ArrayList<Entry>(4).also { slots[s] = it }) += e
+    }
+
+    private fun evict(k: Long) {
+        cache.remove(k)?.let {
+            unslot(it)
+            release(it.baked)
+        }
+    }
+
+    private fun unslot(e: Entry) {
+        slots[slot(e.cx, e.cy, e.level)]?.remove(e)
+    }
 
     /** How many cache entries hold each bitmap, since a chunk baked for other lights shares its map and roofs. Counted in [bytes] once. */
     private val holders = HashMap<ImageBitmap, Int>()
@@ -107,10 +129,38 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
     /** The chunks the screen is waiting on, so baking one of them is worth drawing again for. */
     private val onScreen = HashSet<Long>()
 
-    // What each level is showing, which only changes once all of the screen can.
-    private val shownLook = IntArray(LEVELS) { -1 }
-    private val shownStep = IntArray(LEVELS)
-    private val shownLights = IntArray(LEVELS) { -1 }
+    // What each level is showing, as a spec, which only changes once all of the screen can, and what it's fading from.
+    private val fades = Array(LEVELS) { Crossfade(FADE_SECONDS) }
+
+    // The real time of the last plan, and the level it showed.
+    private var now = 0.0
+    private var lastLevel = -1
+
+    // Set when the screen moves to another level, until it's all baked there.
+    private var cold = true
+
+    /**
+     * The bitmaps chunks on screen showed before the map changed under them,
+     * by key, kept and drawn while the rest of the change bakes so it all
+     * shows at once; let go when the screen's all fresh or after [HOLD_MOST].
+     */
+    private val held = HashMap<Long, Entry>()
+    private var heldSince = 0.0
+
+    /** A chunk's bitmap from before a change, fading out under the new one since [start]. */
+    private class Under(val entry: Entry, val start: Double)
+
+    /** Chunks fading from before a change to after it, by key, once a change has all been baked. */
+    private val unders = HashMap<Long, Under>()
+
+    // When the first of [unders] is done, so they're only looked over then.
+    private var undersDone = 0.0
+
+    /** Set while a change made by the player is waiting to show, which shows straight away, with no fade. */
+    var quick = false
+
+    /** Set while the game's going fast, when the coarser levels keep the lights they have rather than bake each stage. */
+    var fast = false
 
     // The lights asked for now and the ones before, whose chunks lend their map to a bake for new lights.
     private var nowLights = -1
@@ -174,9 +224,12 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
      * chunks [cx0]..[cx1], [cy0]..[cy1]. [lights] is the stage of the night
      * the windows are lit for ([WindowLights.stage]) plus [WindowLights.STAGES]
      * times the era of the street lamps ([StreetLamps.era]), or -1 for no lights.
+     * [month] is the one the sun is worked out for, and [now] the map's real
+     * clock in seconds, for fading from one look, sun or lights to the next.
      */
-    fun plan(level: Int, cx0: Int, cy0: Int, cx1: Int, cy1: Int, look: Int, sunStep: Int, sun: Sun, tilePx: Float, lights: Int = -1) {
+    fun plan(level: Int, cx0: Int, cy0: Int, cx1: Int, cy1: Int, look: Int, sunStep: Int, sun: Sun, tilePx: Float, lights: Int = -1, month: Int = 0, now: Double = 0.0) {
         frame++
+        this.now = now
         if (lights != nowLights) {
             lastLights = nowLights
             nowLights = lights
@@ -190,53 +243,100 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
 
         // The screen at the look and step it should be in.
         val step = stepFor(level, sunStep, sun)
+        val spec = specOf(look, step, lights, month)
         var complete = true
         forEachOutward(cx0, cy0, cx1, cy1, midX, midY) { cx, cy ->
-            val k = key(cx, cy, level, look, step, lights)
+            val k = key(cx, cy, level, spec)
             if (!touch(k, cx, cy)) {
                 complete = false
                 onScreen += k
-                want(k, cx, cy, level, look, step, sun, lights)
+                want(k, cx, cy, level, look, step, sun, lights, month)
             }
         }
+        val fade = fades[level]
+        if (level != lastLevel) cold = true
         if (complete) {
-            shownLook[level] = look
-            shownStep[level] = step
-            shownLights[level] = lights
+            // Faded over only when this level was showing already, so its old bitmaps are at hand.
+            fade.switchTo(spec, now, fade = !cold)
+            cold = false
             ready = true
-        } else if (shownLook[level] >= 0) {
-            // Keep what's showing now until the change is ready.
-            forEachOutward(cx0, cy0, cx1, cy1, midX, midY) { cx, cy ->
-                touch(key(cx, cy, level, shownLook[level], shownStep[level], shownLights[level]), cx, cy)
-            }
         }
+        if (fade.shown >= 0 && fade.shown != spec) {
+            // Keep what's showing now until the change is ready.
+            forEachOutward(cx0, cy0, cx1, cy1, midX, midY) { cx, cy -> touch(key(cx, cy, level, fade.shown), cx, cy) }
+        }
+        if (fade.fading(now)) {
+            forEachOutward(cx0, cy0, cx1, cy1, midX, midY) { cx, cy -> touch(key(cx, cy, level, fade.from), cx, cy) }
+        }
+        settled = complete
+        lastLevel = level
+        // The change all baked, or kept waiting long enough: let the old bitmaps go.
+        if (held.isNotEmpty() && (complete || now - heldSince >= HOLD_MOST)) letGo()
+        if (unders.isNotEmpty() && now >= undersDone) endUnders()
 
         // A ring around the screen, for panning.
         forEachOutward(cx0 - RING, cy0 - RING, cx1 + RING, cy1 + RING, midX, midY) { cx, cy ->
-            val k = key(cx, cy, level, look, step, lights)
-            if (!touch(k, cx, cy)) want(k, cx, cy, level, look, step, sun, lights)
+            val k = key(cx, cy, level, spec)
+            if (!touch(k, cx, cy)) want(k, cx, cy, level, look, step, sun, lights, month)
         }
 
         // The sharper level, when a zoom in is getting near it.
         if (level > graphics.sharpest && tilePx >= NEAR_SHARPER * THRESHOLDS[level - 1]) {
             val finer = level - 1
             val s = stepFor(finer, sunStep, sun)
+            val fs = specOf(look, s, lights, month)
             forEachOutward(cx0, cy0, cx1, cy1, midX, midY) { cx, cy ->
-                val k = key(cx, cy, finer, look, s, lights)
-                if (!touch(k, cx, cy)) want(k, cx, cy, finer, look, s, sun, lights)
+                val k = key(cx, cy, finer, fs)
+                if (!touch(k, cx, cy)) want(k, cx, cy, finer, look, s, sun, lights, month)
             }
         }
 
         // The whole map at the coarser levels, for zooming out.
         for (coarse in max(level + 1, max(1, graphics.sharpest)) until LEVELS) {
             val s = stepFor(coarse, sunStep, sun)
+            val cs = specOf(look, s, lights, month)
             forEachOutward(0, 0, chunksX - 1, chunksY - 1, midX, midY) { cx, cy ->
-                val k = key(cx, cy, coarse, look, s, lights)
-                if (!touch(k, cx, cy)) want(k, cx, cy, coarse, look, s, sun, lights)
+                val k = key(cx, cy, coarse, cs)
+                if (!touch(k, cx, cy) && !(fast && lights >= 0 && litAlike(cx, cy, coarse, cs))) want(k, cx, cy, coarse, look, s, sun, lights, month)
             }
         }
 
         if (queue.isNotEmpty()) requests.value++
+    }
+
+    /**
+     * True while the screen is still changing by itself: a level fading from
+     * one look to the next, or bitmaps held back for the rest of a change. The
+     * map has to be drawn every frame meanwhile.
+     */
+    val busy: Boolean get() = fades[max(0, lastLevel)].fading(now) || held.isNotEmpty() || unders.isNotEmpty()
+
+    /** Whether anything on [level] is fading this frame, see [before]. */
+    fun fading(level: Int): Boolean = fades[level].progress(now) < 1f || unders.isNotEmpty()
+
+    /** How far the chunk [before] last answered for has faded in, 0 to 1. */
+    var beforeFade = 1f
+        private set
+
+    /** True if the last [plan] found every chunk on screen baked and up to date. */
+    var settled = false
+        private set
+
+    /** Shows the bitmaps baked for a change, fading them in over the old ones unless it's [quick]. */
+    private fun letGo() {
+        for ((k, e) in held) {
+            val under = unders[k]
+            when {
+                quick || cache[k] == null -> release(e.baked)
+                // Already fading from an older one: the new one takes the top's place, as for a level.
+                under != null -> release(e.baked)
+                else -> {
+                    if (unders.isEmpty()) undersDone = now + FADE_SECONDS
+                    unders[k] = Under(e, now)
+                }
+            }
+        }
+        held.clear()
     }
 
     /** The bitmap to draw for a chunk: what its level is showing, or the nearest thing to it that's baked. */
@@ -248,19 +348,77 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
     /** The lit windows to draw over the dark on a chunk, from the same bake as [image]; null if none are lit. */
     fun lights(cx: Int, cy: Int, level: Int): ImageBitmap? = baked(cx, cy, level)?.lights
 
-    private fun baked(cx: Int, cy: Int, level: Int): Baked? {
-        if (shownLook[level] >= 0) {
-            cache[key(cx, cy, level, shownLook[level], shownStep[level], shownLights[level])]?.let { return it.baked }
+    /** Lets go of the old bitmaps of chunks done fading. */
+    private fun endUnders() {
+        undersDone = Double.MAX_VALUE
+        val it = unders.values.iterator()
+        while (it.hasNext()) {
+            val u = it.next()
+            if (now - u.start >= FADE_SECONDS) {
+                release(u.entry.baked)
+                it.remove()
+            } else {
+                undersDone = min(undersDone, u.start + FADE_SECONDS)
+            }
+        }
+    }
+
+    /** What a chunk is baked as, see [image]. */
+    fun baked(cx: Int, cy: Int, level: Int): Baked? {
+        val shown = fades[level].shown
+        if (shown >= 0) {
+            val k = key(cx, cy, level, shown)
+            if (held.isNotEmpty()) held[k]?.let { return it.baked }
+            cache[k]?.let { return it.baked }
         }
         // Coarser levels first, since they're soft rather than too busy, then sharper ones.
-        for (l in (level until LEVELS) + (level - 1 downTo 0)) {
-            var best: Entry? = null
-            for (e in cache.values) {
-                if (e.cx == cx && e.cy == cy && e.level == l && (best == null || e.used > best.used)) best = e
-            }
-            if (best != null) return best.baked
-        }
+        for (l in level until LEVELS) standIn(cx, cy, l)?.let { return it }
+        for (l in level - 1 downTo 0) standIn(cx, cy, l)?.let { return it }
         return null
+    }
+
+    /** Whether a chunk at [level] is baked up to date for [spec] but other lights, and if so keeps it in use. */
+    private fun litAlike(cx: Int, cy: Int, level: Int, spec: Int): Boolean {
+        val list = slots[slot(cx, cy, level)] ?: return false
+        for (e in list) {
+            if (e.lit && e.spec and LIGHTS_BITS.inv() == spec and LIGHTS_BITS.inv() && fresh(e, cx, cy)) {
+                e.used = frame
+                return true
+            }
+        }
+        return false
+    }
+
+    /** The most lately used bitmap of a chunk at [level], whatever it was baked for. */
+    private fun standIn(cx: Int, cy: Int, level: Int): Baked? {
+        val list = slots[slot(cx, cy, level)] ?: return null
+        var best: Entry? = null
+        for (e in list) if (best == null || e.used > best.used) best = e
+        return best?.baked
+    }
+
+    /**
+     * What a chunk on [level] is fading from, drawn under [baked] at full
+     * strength while the new one rises over it at [beforeFade]; null when it
+     * isn't fading, or that chunk has nothing to fade from.
+     */
+    fun before(cx: Int, cy: Int, level: Int): Baked? {
+        val fade = fades[level]
+        if (fade.shown < 0) return null
+        val k = key(cx, cy, level, fade.shown)
+        if (held.isNotEmpty() && k in held) return null
+        if (unders.isNotEmpty()) {
+            unders[k]?.let {
+                beforeFade = ((now - it.start) / FADE_SECONDS).toFloat().coerceIn(0f, 1f)
+                return it.entry.baked
+            }
+        }
+        if (fade.from < 0) return null
+        beforeFade = fade.progress(now)
+        val top = cache[k] ?: return null
+        val under = cache[key(cx, cy, level, fade.from)] ?: return null
+        // Not across a change to the map, which would show both.
+        return if (under.version == top.version) under.baked else null
     }
 
     /** The next chunk to bake, or null when everything the last frame wanted is done. */
@@ -300,21 +458,38 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         val old = cache[request.key]
         if (old != null) {
             if (old.version > request.version) return false
-            release(old.baked)
+            // Showing, and out of date: kept on screen until the rest of the change is baked too.
+            val newer = old.version < request.version || old.lit && old.staffCount != request.staffCount
+            if (newer && request.key in onScreen && request.level == lastLevel && !cold && held[request.key] == null) {
+                if (held.isEmpty()) heldSince = now
+                held[request.key] = old
+            } else {
+                release(old.baked)
+            }
         }
-        cache[request.key] = Entry(request.cx, request.cy, request.level, image, frame, request.version, request.lights >= 0, request.staffCount)
+        put(request.key, Entry(request.cx, request.cy, request.level, (request.key and SPEC_MASK).toInt(), image, frame, request.version, request.lights >= 0, request.staffCount))
         hold(image)
         while (bytes > graphics.cacheBytes && cache.size > 1) {
-            val oldest = cache.entries.minBy { it.value.used }
-            release(oldest.value.baked)
-            cache.remove(oldest.key)
+            var oldest = 0L
+            var used = Long.MAX_VALUE
+            for ((k, e) in cache) if (e.used < used) {
+                used = e.used
+                oldest = k
+            }
+            // Everything left is in use this frame, with held and fading bitmaps over the budget for a moment: keep it.
+            if (used >= frame) break
+            evict(oldest)
         }
         return request.key in onScreen
     }
 
     /** Marks the chunks that show tile [x], [y] out of date, including those its sprites and shadows reach. */
     fun changed(x: Int, y: Int) {
-        coverDirty = true
+        // The cover a building on this tile casts reaches up and across from it.
+        for (cy in max(0, y - TALLEST - SPRITE_ROWS - 1) / CHUNK..min(chunksY - 1, max(0, y) / CHUNK)) {
+            for (cx in max(0, x - WIDEST) / CHUNK..min(chunksX - 1, (x + WIDEST) / CHUNK)) coverDirty[cy * chunksX + cx] = true
+        }
+        coverStale = true
         for (cy in (y - max(SHADOW_MARGIN, SPRITE_ROWS)) / CHUNK..(y + SHADOW_MARGIN + 1) / CHUNK) {
             for (cx in (x - SHADOW_MARGIN) / CHUNK..(x + SHADOW_MARGIN) / CHUNK) {
                 if (cx in 0 until chunksX && cy in 0 until chunksY) versions[cy * chunksX + cx]++
@@ -761,20 +936,39 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
      * moves on the tiles behind them.
      */
     private val cover = ByteArray(map.size * QUARTERS) { FULL.toByte() }
-    private var coverDirty = true
+
+    /** The chunks whose [cover] needs working out again, and whether any do. */
+    private val coverDirty = BooleanArray(chunksX * chunksY) { true }
+    private var coverStale = true
 
     /** For each building sprite, by its place in the atlas: in each quarter tile across it, its first row with anything drawn, in 32nds of a tile from its top. */
     private val spriteTops = HashMap<Int, IntArray>()
 
-    /** Works out [cover] again if buildings have changed, from the sprites at [level] in [look]. */
+    /** Works out [cover] again on the chunks where buildings have changed, from the sprites at [level] in [look]. */
     fun updateCover(level: Int, look: Int) {
-        if (!coverDirty) return
-        coverDirty = false
-        cover.fill(FULL.toByte())
+        if (!coverStale) return
+        coverStale = false
+        for (c in coverDirty.indices) {
+            if (!coverDirty[c]) continue
+            coverDirty[c] = false
+            coverChunk(c % chunksX, c / chunksX, level, look)
+        }
+    }
+
+    /** Works out [cover] on one chunk, from the buildings below it and to its left whose sprites reach into it. */
+    private fun coverChunk(cx: Int, cy: Int, level: Int, look: Int) {
+        val x0 = cx * CHUNK
+        val y0 = cy * CHUNK
+        val x1 = min(x0 + CHUNK, map.width)
+        val y1 = min(y0 + CHUNK, map.height)
+        for (ty in y0 until y1) for (tx in x0 until x1) {
+            val k = map.index(tx, ty) * QUARTERS
+            for (q in 0 until QUARTERS) cover[k + q] = FULL.toByte()
+        }
         coverShown.clear()
         val pixels = atlas.pixels(level, look)
         val width = atlas.width(level)
-        for (ty in 0 until map.height) for (tx in 0 until map.width) {
+        for (ty in y0 + 1 until min(map.height, y1 + SPRITE_ROWS + TALLEST + 1)) for (tx in max(0, x0 - WIDEST - 1) until x1) {
             val i = map.index(tx, ty)
             if (map.buildingType[i].toInt() == 0) continue
             val (ax, ay) = anchor(tx, ty)
@@ -788,11 +982,12 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
             for ((q, top) in tops.withIndex()) {
                 val qx = ax * QUARTERS + q
                 val x = qx / QUARTERS
-                if (x >= map.width) break
+                if (x >= x1) break
+                if (x < x0) continue
                 val from = base + top
-                // Down the rows above the footprint that this part of the sprite reaches into.
-                var row = from.floorDiv(FULL)
-                while (row < ay) {
+                // Down the rows above the footprint that this part of the sprite reaches into, on this chunk.
+                var row = max(from.floorDiv(FULL), y0)
+                while (row < min(ay, y1)) {
                     if (row >= 0) {
                         val k = map.index(x, row) * QUARTERS + qx % QUARTERS
                         val starts = (from - row * FULL).coerceIn(0, FULL)
@@ -1343,7 +1538,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
 
     private fun fresh(e: Entry?, cx: Int, cy: Int) = e != null && e.version == versions[cy * chunksX + cx] && (!e.lit || e.staffCount == staffCount)
 
-    private fun want(k: Long, cx: Int, cy: Int, level: Int, look: Int, step: Int, sun: Sun, lights: Int) {
+    private fun want(k: Long, cx: Int, cy: Int, level: Int, look: Int, step: Int, sun: Sun, lights: Int, month: Int) {
         if (k in baking || !queued.add(k)) return
         val version = versions[cy * chunksX + cx]
         val request = Request(k, cx, cy, level, look, if (step >= 0) sun else null, version, lights)
@@ -1352,8 +1547,8 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         // Only the lights have changed: take the map from these lights baked for other staffing, the last lights, or the day.
         if (lights >= 0) {
             val from = cache[k]?.takeIf { it.version == version }
-                ?: cache[key(cx, cy, level, look, step, lastLights)]?.takeIf { it.version == version }
-                ?: cache[key(cx, cy, level, look, step, -1)]?.takeIf { it.version == version }
+                ?: cache[key(cx, cy, level, specOf(look, step, lastLights, month))]?.takeIf { it.version == version }
+                ?: cache[key(cx, cy, level, specOf(look, step, -1, month))]?.takeIf { it.version == version }
             request.reuse = from?.baked
         }
         queue += request
@@ -1380,13 +1575,32 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         }
     }
 
-    // Step + 1 takes bits 0-7 (shadow steps run to 127), lights + 1 bits 8-12 (at most 25), look 13-15.
-    private fun key(cx: Int, cy: Int, level: Int, look: Int, step: Int, lights: Int): Long =
-        (cx.toLong() shl 40) or (cy.toLong() shl 24) or (level.toLong() shl 16) or (look.toLong() shl 13) or
-            ((lights + 1).toLong() shl 8) or (step + 1).toLong()
+    private fun key(cx: Int, cy: Int, level: Int, spec: Int): Long = keyOf(cx, cy, level, spec)
 
     companion object {
         private val NO_STAFF = ByteArray(0)
+
+        /**
+         * What a chunk's baked for, in one number: look in bits 0-2, lights + 1
+         * in bits 3-9 (at most 120), shadow step + 1 in bits 10-17 (steps run
+         * to 127) and, with shadows, the month + 1 in bits 18-21, since the
+         * sun's path changes with it. Without shadows the month makes no odds.
+         */
+        internal fun specOf(look: Int, step: Int, lights: Int, month: Int): Int =
+            look or ((lights + 1) shl 3) or ((step + 1) shl 10) or (if (step >= 0) (month + 1) shl 18 else 0)
+
+        private const val SPEC_MASK = (1L shl 22) - 1
+        private const val LIGHTS_BITS = 0x7F shl 3
+
+        /** A chunk's place in the cache: x in bits 40-55, y in 24-39, level in 22-23 and the [specOf] under them. */
+        internal fun keyOf(cx: Int, cy: Int, level: Int, spec: Int): Long =
+            (cx.toLong() shl 40) or (cy.toLong() shl 24) or (level.toLong() shl 22) or spec.toLong()
+
+        /** Real seconds a new look, sun or lights takes to fade in. */
+        const val FADE_SECONDS = 1.5
+
+        /** The longest bitmaps are held back for the rest of a change, in real seconds. */
+        private const val HOLD_MOST = 0.6
 
         /** How far a street lamp's pool sits from the middle of its road tile towards the lots, in tiles. */
         private const val LAMP_LEAN = 0.18f

@@ -1,5 +1,6 @@
 package com.rm.infill.map
 
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -289,7 +290,10 @@ private fun mix(a: Color, b: Color, t: Float): Int {
 }
 
 /** Draws the overlay's bitmap stretched over the whole map. */
-internal fun DrawScope.drawOverlay(image: ImageBitmap, map: CityMap, camera: Camera, overlay: Overlay) {
+/** How strongly a view is drawn over the map. Land value covers everything, so it's lighter to let the map show through. */
+internal fun overlayAlpha(overlay: Overlay): Float = if (overlay == Overlay.LandValue) 0.45f else OVERLAY_ALPHA
+
+internal fun DrawScope.drawOverlay(image: ImageBitmap, map: CityMap, camera: Camera, overlay: Overlay, alpha: Float = overlayAlpha(overlay), blend: BlendMode = BlendMode.SrcOver) {
     val a = camera.tileToScreen(0f, 0f, size)
     val b = camera.tileToScreen(map.width.toFloat(), map.height.toFloat(), size)
     drawImage(
@@ -298,8 +302,8 @@ internal fun DrawScope.drawOverlay(image: ImageBitmap, map: CityMap, camera: Cam
         srcSize = IntSize(image.width, image.height),
         dstOffset = IntOffset(a.x.roundToInt(), a.y.roundToInt()),
         dstSize = IntSize((b.x - a.x).roundToInt(), (b.y - a.y).roundToInt()),
-        // Land value covers everything, so it's lighter to let the map show through.
-        alpha = if (overlay == Overlay.LandValue) 0.45f else OVERLAY_ALPHA,
+        alpha = alpha,
+        blendMode = blend,
         filterQuality = FilterQuality.Low,
     )
 }

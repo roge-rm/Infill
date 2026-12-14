@@ -248,7 +248,6 @@ import com.rm.infill.map.MapPhoto
 import com.rm.infill.map.Seasons
 import com.rm.infill.map.SHADOW_KEEP
 import com.rm.infill.map.WeatherLook
-import com.rm.infill.map.weatherTint
 import com.rm.infill.sim.Precipitation
 import com.rm.infill.sim.Weather
 import com.rm.infill.map.Sky
@@ -988,12 +987,19 @@ private fun GameScreen(
         val graphics = remember(settings.graphics) { Graphics(settings.graphics) }
         // Chunks are baked for a sun step and how clear the sky is, four levels of it.
         val clear = weather.clearness
-        val shadowStep = graphics.sunStep(sunStep, SPEEDS[speed] >= Graphics.FAST_SHADOWS) * 4 + clear
-        val sun = remember(shadowStep, month) {
-            Sky.sun(shadowStep / 4, month).let { it.copy(strength = it.strength * SHADOW_KEEP[clear]) }
+        // Going fast, the shadows stay where they were when it sped up, sun step and month both.
+        val heldSun = remember { IntArray(2) { -1 } }
+        val fast = SPEEDS[speed] >= Graphics.FAST_SHADOWS
+        if (!fast || heldSun[0] < 0) {
+            heldSun[0] = sunStep
+            heldSun[1] = month
+        }
+        val sunMonth = if (fast) heldSun[1] else month
+        val shadowStep = graphics.sunStep(if (fast) heldSun[0] else sunStep, fast, sunMonth) * 4 + clear
+        val sun = remember(shadowStep, sunMonth) {
+            Sky.sun(shadowStep / 4, sunMonth).let { it.copy(strength = it.strength * SHADOW_KEEP[clear]) }
         }
         val skyTint = remember(lightStep, month) { Sky.tint(lightStep / LIGHT_STEPS_PER_HOUR, month) }
-        val tint = remember(skyTint, weather) { weatherTint(skyTint, weather) }
         val dark = remember(lightStep, month) { Sky.dark(lightStep / LIGHT_STEPS_PER_HOUR, month) }
 
         /** Tells of what's happened: a message, or a new era, which stops the clock. */
@@ -1587,7 +1593,7 @@ private fun GameScreen(
             val screenHeight = maxHeight
             viewSize = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
             MapView(
-                game, atlas, camera, look, shadowStep, sun, tint, dark, weather, !paused, SPEEDS[speed].toFloat(), graphics, gestures, preview, costText, overlay,
+                game, atlas, camera, look, shadowStep, sun, skyTint, dark, weather, !paused, SPEEDS[speed].toFloat(), graphics, gestures, preview, costText, overlay,
                 underground = tool == Tool.Water || tunnelling && (tool == Tool.Road || tool == Tool.Rail && railKind == RailKind.Track) ||
                     tool == Tool.Bulldoze && bulldozeKind == BulldozeKind.Tunnel || (tool == Tool.Transit && (transitKind == TransitKind.Subway || transitKind == TransitKind.Station)) ||
                     (tool == Tool.Power && powerKind.buried) || (tool == Tool.Phone && phoneKind.duct),
@@ -1602,6 +1608,8 @@ private fun GameScreen(
                     if (draft != null) drawn + (0 to draft) else drawn
                 },
                 hour = hour,
+                sunMonth = sunMonth,
+                fast = fast,
                 cursor = cursor,
                 modifier = Modifier.fillMaxSize().semantics {
                     contentDescription = mapSaid

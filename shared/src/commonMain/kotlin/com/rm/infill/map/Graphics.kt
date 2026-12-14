@@ -67,8 +67,16 @@ class Graphics(val level: GraphicsLevel) {
         GraphicsLevel.High -> 160L shl 20
     } * cacheScale
 
-    /** Where the shadows are baked for: the sun's [step], or held at mid-morning when they don't move or the game's going [fast]. */
-    fun sunStep(step: Int, fast: Boolean = false) = if (movingShadows && !fast) step else FIXED_STEP
+    /**
+     * Where the shadows are baked for: the sun's [step], or held at mid-morning
+     * when they don't move. Going [fast], [step] is the one held from when it
+     * sped up, or mid-morning if the sun was down then, so the days have shadows.
+     */
+    fun sunStep(step: Int, fast: Boolean = false, month: Int = 0) = when {
+        !movingShadows -> FIXED_STEP
+        !fast || Sky.sun(step, month).strength > 0f -> step
+        else -> FIXED_STEP
+    }
 
     companion object {
         /** About half past ten. */
@@ -76,7 +84,8 @@ class Graphics(val level: GraphicsLevel) {
 
         /**
          * From this speed up a day goes by too quickly to bake the shadows
-         * for each step of the sun, and they'd jump about, so they're held.
+         * for each step of the sun, and they'd jump about, so they're held
+         * where they were.
          */
         const val FAST_SHADOWS = 10
     }

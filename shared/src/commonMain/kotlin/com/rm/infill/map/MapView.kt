@@ -9,6 +9,9 @@ import com.rm.infill.res.district_mood_map
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.conflate
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import com.rm.infill.platform.platform
 import com.rm.infill.sim.Specs
 import com.rm.infill.sim.Balance
@@ -77,9 +80,10 @@ class MapGestures(
 
 /**
  * The map. [look] is the season, [sunStep] and [sun] where the sun is, and
- * [tint] the light of the hour, multiplied over everything. Lit windows are
- * drawn over that, as strong as [dark] (from [Sky.dark]). [preview] is drawn
- * over it while a tool is being dragged.
+ * [tint] the light of the hour, multiplied over everything with the weather's
+ * grey. Lit windows are drawn over that, as strong as [dark] (from [Sky.dark]).
+ * [preview] is drawn over it while a tool is being dragged, and stays a moment
+ * after until what it built is baked.
  */
 @Composable
 fun MapView(
@@ -112,6 +116,10 @@ fun MapView(
     lines: List<Pair<Int, IntArray>> = emptyList(),
     /** The hour of the game's day, for the town's sound. */
     hour: Float = 12f,
+    /** The month the sun is worked out for, as [Sky.sun] takes it. */
+    sunMonth: Int = 0,
+    /** Going fast enough that the shadows are held ([Graphics.FAST_SHADOWS]). */
+    fast: Boolean = false,
     /** The keyboard's cursor, if keys are being used to play. */
     cursor: Pair<Int, Int>? = null,
     /** Kept up to date with the map as drawn, for a picture of the town. */
@@ -156,6 +164,13 @@ fun MapView(
     val loopFade = remember(game.city) { FloatArray(1) { -1f } }
     val loopFadeAt = remember(game.city) { DoubleArray(1) { Double.NaN } }
     val moving = remember(renderer) { renderer?.let { MovingLayer(map, it) } }
+    // The weather as drawn, easing towards the day's; smoke starting and stopping; and what the map is still fading or settling.
+    val weatherEase = remember(game.city) { WeatherEase() }
+    val plumeRamps = remember(game.city) { PlumeRamps() }
+    var settling by remember { mutableStateOf(false) }
+    val fadeLayer = remember { FadeLayer() }
+    val overlayLayer = remember { FadeLayer() }
+    val linger = remember { Linger() }
     val nightLights = remember(renderer) { renderer?.let { NightLights(it) } }
     // The month the renderer last took how staffed work is.
     val staffMonth = remember(renderer) { IntArray(1) { -1 } }
@@ -174,6 +189,7 @@ fun MapView(
                 plumes = if (graphics.plumes > 0) plumesOf(game.city) else emptyMap()
                 rough = roughSpots(game.city)
             }
+            plumeRamps.update(plumes, realTime)
             delay(SURVEY_EVERY_MS)
         }
     }
@@ -187,7 +203,7 @@ fun MapView(
     var plumesShown by remember { mutableStateOf(false) }
     // What travels moves only while the game runs; rain, snow, fires and smoke move while it's paused too.
     val travels = running && (traffic || trains || ships || ferries || planes || weather.moving && graphics.cloudShadows)
-    val animate = travels || fires || plumesShown || weather.moving && graphics.particles > 0f
+    val animate = travels || fires || plumesShown || settling || weather.moving && graphics.particles > 0f
     // Worked out through the town's traffic, which the sim changes as it goes: only when the town's free,
     // keeping the last lot meanwhile.
     val lastFocus = remember { arrayOfNulls<IntArray>(1) }
@@ -213,43 +229,58 @@ fun MapView(
             }
         } ?: lastMoods[0] ?: emptyList()).also { lastMoods[0] = it }
     }
-    val overlayImage = remember(overlay, focusData, game.revision) {
-        overlayImage(overlay, map, { game.city.building(map.building[it])?.people }, { game.city.wearAt(it) }, { game.city.building(map.building[it])?.uncollected == true }, { i ->
-            game.city.building(map.building[i])?.takeIf { it.kind >= 0 || it.type.zone == Zone.FARMLAND || it.type.zone == Zone.COMMERCIAL && !it.type.office ||
-                it.type.root == BuildingType.COAL_PLANT || it.type.root == BuildingType.OIL_PLANT }?.local ?: -1
-        }, { game.city.junctionWait(it) }, focusData, { game.city.lineLoad(it) }, visitorAt = { i ->
-            val b = game.city.building(map.building[i])
-            when {
-                b == null -> -1
-                b.type.hotel -> if (b.room == 0) 0 else maxOf(30, b.served * 255 / b.room)
-                b.type == BuildingType.PARK || game.city.isHeritage(b) || (Specs.of(b.type)?.draw ?: 0.0) > 0 -> 255
-                b.type.station || b.type.port -> 200
-                else -> -1
-            }
-        }, leisureAt = { game.city.leisureAt(it) }, growthAt = { i ->
-            // Under the town's lock, as it looks at the buildings the sim may be changing.
-            // A lot built as far as it's let isn't held back, so it shows nothing.
-            if (map.zone[i] == Zone.NONE) -1
-            else game.tryLocked {
-                when (game.city.whyNotAt(i)) {
-                    null -> 0
-                    com.rm.infill.sim.AdviceKind.ZONE_MORE -> -1
-                    else -> 255
+    // The view over the map, built away from the screen's thread under the town's lock, again as the town changes; each new one fades in over the last.
+    val overlayFade = remember(game.city) { OverlayFade() }
+    LaunchedEffect(game.city, overlay, focusData) {
+        if (overlay == Overlay.None) {
+            overlayFade.show(null, overlay, realTime)
+            return@LaunchedEffect
+        }
+        snapshotFlow { game.revision }.conflate().collect {
+            val built = withContext(Dispatchers.Default) {
+                game.locked {
+                    overlayImage(overlay, map, { game.city.building(map.building[it])?.people }, { game.city.wearAt(it) }, { game.city.building(map.building[it])?.uncollected == true }, { i ->
+                        game.city.building(map.building[i])?.takeIf { it.kind >= 0 || it.type.zone == Zone.FARMLAND || it.type.zone == Zone.COMMERCIAL && !it.type.office ||
+                            it.type.root == BuildingType.COAL_PLANT || it.type.root == BuildingType.OIL_PLANT }?.local ?: -1
+                    }, { game.city.junctionWait(it) }, focusData, { game.city.lineLoad(it) }, visitorAt = { i ->
+                        val b = game.city.building(map.building[i])
+                        when {
+                            b == null -> -1
+                            b.type.hotel -> if (b.room == 0) 0 else maxOf(30, b.served * 255 / b.room)
+                            b.type == BuildingType.PARK || game.city.isHeritage(b) || (Specs.of(b.type)?.draw ?: 0.0) > 0 -> 255
+                            b.type.station || b.type.port -> 200
+                            else -> -1
+                        }
+                    }, leisureAt = { game.city.leisureAt(it) }, growthAt = { i ->
+                        // Under the town's lock, as it looks at the buildings the sim may be changing.
+                        // A lot built as far as it's let isn't held back, so it shows nothing.
+                        if (map.zone[i] == Zone.NONE) -1
+                        else game.tryLocked {
+                            when (game.city.whyNotAt(i)) {
+                                null -> 0
+                                com.rm.infill.sim.AdviceKind.ZONE_MORE -> -1
+                                else -> 255
+                            }
+                        } ?: -1
+                    }, moodAt = { i ->
+                        // Under the town's lock, as it looks at the buildings the sim may be changing.
+                        if (map.building[i] == 0) -1 else game.tryLocked { game.city.moodAt(i) } ?: -1
+                    }, heritageAt = { i ->
+                        val b = game.city.building(map.building[i])
+                        when {
+                            b == null || b.type.zone == Zone.NONE -> -1
+                            game.city.isHeritage(b) -> 255
+                            b.type.heritage -> 60
+                            else -> -1
+                        }
+                    }) {
+                        game.city.tramRiders(it) + game.city.busRiders(it) + game.city.trolleyRiders(it) + game.city.subwayRiders(it)
+                    }
                 }
-            } ?: -1
-        }, moodAt = { i ->
-            // Under the town's lock, as it looks at the buildings the sim may be changing.
-            if (map.building[i] == 0) -1 else game.tryLocked { game.city.moodAt(i) } ?: -1
-        }, heritageAt = { i ->
-            val b = game.city.building(map.building[i])
-            when {
-                b == null || b.type.zone == Zone.NONE -> -1
-                game.city.isHeritage(b) -> 255
-                b.type.heritage -> 60
-                else -> -1
             }
-        }) {
-            game.city.tramRiders(it) + game.city.busRiders(it) + game.city.trolleyRiders(it) + game.city.subwayRiders(it)
+            overlayFade.show(built, overlay, realTime)
+            // At most one a while, so the sim gets the town between them and the fade settles.
+            delay(OVERLAY_EVERY_MS)
         }
     }
     // Where the clouds have drifted to, in tiles: on a little each frame at the wind of the moment, so a change of wind doesn't jump them.
@@ -394,7 +425,21 @@ fun MapView(
         viewBox[1] = size.height
         drawRect(page)
         if (renderer == null) return@Canvas
-        game.takeChanges { i -> renderer.changed(i % map.width, i / map.width) }
+        // A tool let go: its preview stays until what it built is baked, so the map doesn't blink between them.
+        if (preview != null) {
+            linger.last = preview
+            linger.preview = null
+        } else if (linger.last != null) {
+            linger.preview = linger.last?.takeIf { it.plan.ok }
+            linger.last = null
+            linger.since = realTime
+            linger.took = false
+        }
+        val took = game.takeChanges({
+            linger.editing = true
+            linger.editSince = realTime
+        }) { i -> renderer.changed(i % map.width, i / map.width) }
+        if (took) linger.took = true
         // How staffed each work building is changes with the month; taken when the sim lets go of the town.
         if (game.city.monthNow != staffMonth[0]) {
             game.tryLocked {
@@ -411,8 +456,17 @@ fun MapView(
         val cy0 = floor(topLeft.y / chunk).toInt()
         val cx1 = floor(bottomRight.x / chunk).toInt()
         val cy1 = floor((bottomRight.y + MapRenderer.SPRITE_ROWS) / chunk).toInt()
-        renderer.plan(level, cx0, cy0, cx1, cy1, look, sunStep, sun, camera.tilePx, lightsFor(dark, hour, game.city.monthNow))
+        // The player's own changes show as soon as they're baked, with no fade.
+        renderer.quick = linger.preview != null || linger.editing
+        renderer.fast = fast
+        renderer.plan(level, cx0, cy0, cx1, cy1, look, sunStep, sun, camera.tilePx, lightsFor(dark, hour, game.city.monthNow), sunMonth, realTime)
         renderer.updateCover(level, look)
+        if (linger.preview != null && (linger.took && renderer.settled || realTime - linger.since >= LINGER_MOST)) linger.preview = null
+        if (linger.editing && (renderer.settled || realTime - linger.editSince >= LINGER_MOST)) linger.editing = false
+        val easing = weatherEase.update(weather, realTime)
+        val overlayFading = overlayFade.progress(realTime) < 1f
+        val busy = renderer.busy || easing || overlayFading || linger.preview != null || linger.editing
+        if (busy != settling) settling = busy
         // What moves on the roads and track goes on a layer of its own, so it can sit in the shadows and go behind buildings.
         val layer = moving ?: return@Canvas
         val behind: (Float, Float) -> Boolean = layer::mark
@@ -420,32 +474,53 @@ fun MapView(
         // What moves records its lamps here at night, to draw them again over the tint.
         val night = if (dark > 0f) nightLights else null
         // The lights at night, dimmed by fog, rain and heavy cloud.
-        val glow = dark * weather.lightsThrough
+        val glow = dark * weatherEase.through
+        // While a new look, sun or lights, or a change to the map, fades in over the old bitmaps.
+        val fading = renderer.fading(level)
         // The chunks, or on High the roofs over what moves, or the lit windows over the dark.
         fun chunks(roofs: Boolean, lights: Boolean = false) {
+            // Old and new lights or roofs crossfade in a layer of their own, so what only the old ones have fades out
+            // too; lights laid over the dark as strong as the glow.
+            val layered = (lights || roofs) && fading
+            if (layered) fadeLayer.begin(this, if (lights) glow else 1f)
             for (cy in max(0, cy0)..min(cy1, (map.height - 1) / chunk)) {
                 for (cx in max(0, cx0)..min(cx1, (map.width - 1) / chunk)) {
-                    val image = when {
-                        lights -> renderer.lights(cx, cy, level)
-                        roofs -> renderer.roofs(cx, cy, level)
-                        else -> renderer.image(cx, cy, level)
-                    } ?: continue
+                    val baked = renderer.baked(cx, cy, level) ?: continue
+                    val under = if (fading) renderer.before(cx, cy, level) else null
+                    val fade = if (under != null) renderer.beforeFade else 1f
                     // Whole pixels from each edge, so neighbouring chunks meet without a seam.
                     val a = camera.tileToScreen((cx * chunk).toFloat(), (cy * chunk).toFloat(), size)
                     val b = camera.tileToScreen(((cx + 1) * chunk).toFloat(), ((cy + 1) * chunk).toFloat(), size)
                     val left = a.x.roundToInt()
                     val top = a.y.roundToInt()
-                    drawImage(
-                        image,
-                        srcOffset = IntOffset.Zero,
-                        srcSize = IntSize(image.width, image.height),
-                        dstOffset = IntOffset(left, top),
-                        dstSize = IntSize(b.x.roundToInt() - left, b.y.roundToInt() - top),
-                        alpha = if (lights) glow else 1f,
-                        filterQuality = FilterQuality.None,
-                    )
+                    val dst = IntOffset(left, top)
+                    val dstSize = IntSize(b.x.roundToInt() - left, b.y.roundToInt() - top)
+                    val now = when {
+                        lights -> baked.lights
+                        roofs -> baked.roofs
+                        else -> baked.image
+                    }
+                    val old = when {
+                        lights -> under?.lights
+                        roofs -> under?.roofs
+                        else -> under?.image
+                    }
+                    when {
+                        lights && !fading -> putChunk(now, dst, dstSize, glow)
+                        // Lights alone changing leave the map and roofs the same bitmaps.
+                        under == null || old === now -> putChunk(now, dst, dstSize, 1f)
+                        layered -> {
+                            putChunk(old, dst, dstSize, 1f - fade)
+                            putChunk(now, dst, dstSize, fade, BlendMode.Plus)
+                        }
+                        else -> {
+                            putChunk(old, dst, dstSize, 1f)
+                            putChunk(now, dst, dstSize, fade)
+                        }
+                    }
                 }
             }
+            if (layered) fadeLayer.end(this)
         }
         chunks(roofs = false)
         drawNeighbours(game.city.neighbours, map, camera, atlas, look)
@@ -496,21 +571,23 @@ fun MapView(
         if (renderer.exact) chunks(roofs = true)
         if (planes) drawPlanes(game.city.airportsShown(), camera, travelTime, jets = game.city.year >= Balance.JET_YEAR)
         drawRough(rough, map.width, camera)
-        val smoke = drawPlumes(renderer, map, camera, plumes, weather, realTime, graphics.plumes)
+        val smoke = drawPlumes(renderer, map, camera, plumes, weather, realTime, graphics.plumes, plumeRamps)
         if (smoke != plumesShown) plumesShown = smoke
         if (fires) drawFires(map, camera, weather, realTime)
-        val fade = if (animate) ((realTime - cloudSince) / CLOUD_FADE).toFloat().coerceIn(0f, 1f) else 1f
-        drawWeather(weather, camera, clouds, cloudDrift, realTime, sun.strength, graphics, cloudBefore, fade)
+        val cloudFade = if (animate) ((realTime - cloudSince) / CLOUD_FADE).toFloat().coerceIn(0f, 1f) else 1f
+        drawWeather(weather, camera, clouds, cloudDrift, realTime, sun.strength, graphics, cloudBefore, cloudFade, weatherEase)
         // Modulate rather than Multiply: the same for an opaque tint, and Android before 10 has only this one.
-        if (tint != Color.White) drawRect(tint, blendMode = BlendMode.Modulate)
+        val light = if (weatherEase.grey > 0f || weatherEase.smog > 0f) weatherTint(tint, weatherEase.grey, weatherEase.smog) else tint
+        if (light != Color.White) drawRect(light, blendMode = BlendMode.Modulate)
         if (dark > 0f) chunks(roofs = false, lights = true)
         night?.draw(this, glow)
         if (underground) drawUnderground(map, camera, game.city.monthNow)
-        overlayImage?.let { drawOverlay(it, map, camera, overlay) }
+        drawOverlays(overlayFade, overlayLayer, map, camera, realTime)
         if (districts.isNotEmpty()) drawDistricts(districts, map, camera, measurer)
         else if (overlay == Overlay.Mood) drawDistrictMoods(moodLabels, map, camera, measurer)
         if (lines.isNotEmpty()) drawLines(lines, map, camera)
         if (preview != null) drawPreview(preview, map, camera, measurer, costText)
+        else if (linger.preview != null) linger.preview?.let { drawPreview(it, map, camera, measurer, "") }
         else if (pointed != null) drawPreview(pointed, map, camera, measurer, "")
         else if (gestures.toolActive && hoverX >= 0) drawHover(hoverX, hoverY, camera)
         cursor?.let { (x, y) -> drawCursor(x, y, camera, cursorColour) }
@@ -572,6 +649,76 @@ private const val SURVEY_EVERY_MS = 2000L
 /** Tile sizes, in dp, that count as far out and right in for the town's sound. */
 private const val FAR_TILE_DP = 6f
 private const val NEAR_TILE_DP = 64f
+
+/** One chunk's bitmap, stretched to whole pixels at [dst]. */
+private fun DrawScope.putChunk(image: ImageBitmap?, dst: IntOffset, dstSize: IntSize, alpha: Float, blend: BlendMode = BlendMode.SrcOver) {
+    if (image == null || alpha <= 0f) return
+    drawImage(image, IntOffset.Zero, IntSize(image.width, image.height), dst, dstSize, alpha, blendMode = blend, filterQuality = FilterQuality.None)
+}
+
+/** The longest a tool's preview stays after it's let go, waiting on what it built, in real seconds. */
+private const val LINGER_MOST = 1.5
+
+/** Real seconds a data view takes to fade in or out, or into its next picture, and the least time between pictures. */
+private const val OVERLAY_FADE = 0.4
+private const val OVERLAY_EVERY_MS = 500L
+
+/** A tool's preview kept on after it's let go, until what it built is baked; [took] once the changes have been taken since. */
+private class Linger {
+    var last: Preview? = null
+    var preview: Preview? = null
+    var since = 0.0
+    var took = false
+
+    // A change by the player taken since [editSince], still waiting to be baked.
+    var editing = false
+    var editSince = 0.0
+}
+
+/** The data view over the map and the one before it, which fades out as the new one fades in. */
+private class OverlayFade {
+    var shown by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var shownKind = Overlay.None
+        private set
+    var before: ImageBitmap? = null
+        private set
+    var beforeKind = Overlay.None
+        private set
+    private var since by mutableDoubleStateOf(-OVERLAY_FADE)
+
+    fun show(image: ImageBitmap?, kind: Overlay, now: Double) {
+        if (image === shown) return
+        before = shown
+        beforeKind = shownKind
+        shown = image
+        shownKind = kind
+        since = now
+    }
+
+    fun progress(now: Double): Float = ((now - since) / OVERLAY_FADE).toFloat().coerceIn(0f, 1f)
+}
+
+/** The data view, crossfading from the last one: a new picture of the same view in a layer, so what both show keeps its strength. */
+private fun DrawScope.drawOverlays(fade: OverlayFade, layer: FadeLayer, map: com.rm.infill.sim.CityMap, camera: Camera, now: Double) {
+    val t = fade.progress(now)
+    val shown = fade.shown
+    val before = if (t < 1f) fade.before else null
+    when {
+        before == null -> shown?.let { drawOverlay(it, map, camera, fade.shownKind, overlayAlpha(fade.shownKind) * t) }
+        shown == null -> drawOverlay(before, map, camera, fade.beforeKind, overlayAlpha(fade.beforeKind) * (1f - t))
+        fade.shownKind == fade.beforeKind -> {
+            layer.begin(this, overlayAlpha(fade.shownKind))
+            drawOverlay(before, map, camera, fade.beforeKind, 1f - t)
+            drawOverlay(shown, map, camera, fade.shownKind, t, BlendMode.Plus)
+            layer.end(this)
+        }
+        else -> {
+            drawOverlay(before, map, camera, fade.beforeKind, overlayAlpha(fade.beforeKind) * (1f - t))
+            drawOverlay(shown, map, camera, fade.shownKind, overlayAlpha(fade.shownKind) * t)
+        }
+    }
+}
 
 /** The longest a frame counts for on the map's clocks, in real seconds. */
 private const val MOST_FRAME = 0.1f

@@ -61,15 +61,68 @@ data class WeatherLook(
 /** How much each clearness level keeps of the sun's shadows. */
 val SHADOW_KEEP = floatArrayOf(0.2f, 0.45f, 0.75f, 1f)
 
-/** The light of the hour with the weather's grey over it. */
-fun weatherTint(sky: Color, look: WeatherLook): Color {
+/** How grey the weather makes the light, 0 to 1. */
+fun weatherGrey(look: WeatherLook): Float {
     var grey = ((look.cloud - 40) / 60f).coerceIn(0f, 1f) * 0.45f
     if (look.precipitation != Precipitation.None) grey += look.intensity / 100f * 0.25f
     if (look.fog) grey += 0.1f
-    var overcast = lerp(Color.White, OVERCAST, grey.coerceIn(0f, 1f))
+    return grey.coerceIn(0f, 1f)
+}
+
+/** The light of the hour with the weather's [grey] over it, browned by [smog] (0 to 1). */
+fun weatherTint(sky: Color, grey: Float, smog: Float): Color {
+    var overcast = lerp(Color.White, OVERCAST, grey)
     // Smog browns the light.
-    if (look.smog > 0) overcast = lerp(overcast, SMOG, (look.smog / 255f * 0.8f).coerceIn(0f, 0.5f))
+    if (smog > 0f) overcast = lerp(overcast, SMOG, (smog * 0.8f).coerceIn(0f, 0.5f))
     return Color(sky.red * overcast.red, sky.green * overcast.green, sky.blue * overcast.blue, 1f)
+}
+
+/**
+ * The weather as it's drawn, easing towards the day's over [EASE_SECONDS] of
+ * real time, so a new day's weather comes in gradually. Rain and snow are how
+ * much falls, 0 to 1, fog how thick it is, grey and smog what [weatherTint]
+ * takes, and through the share of the lights that shows ([WeatherLook.lightsThrough]).
+ */
+internal class WeatherEase {
+    var rain = 0f
+        private set
+    var snow = 0f
+        private set
+    var fog = 0f
+        private set
+    var grey = 0f
+        private set
+    var smog = 0f
+        private set
+    var through = 1f
+        private set
+    private var at = Double.NaN
+
+    /** Moves on towards [look] for the real clock at [now], straight there the first time. True while still on the way. */
+    fun update(look: WeatherLook, now: Double): Boolean {
+        val rainTo = if (look.precipitation == Precipitation.Rain) look.intensity / 100f else 0f
+        val snowTo = if (look.precipitation == Precipitation.Snow) look.intensity / 100f else 0f
+        val fogTo = if (look.fog) 1f else 0f
+        val greyTo = weatherGrey(look)
+        val smogTo = look.smog / 255f
+        val throughTo = look.lightsThrough
+        val step = if (at.isNaN()) 1f else ((now - at) / EASE_SECONDS).toFloat().coerceIn(0f, 1f)
+        at = now
+        rain = toward(rain, rainTo, step)
+        snow = toward(snow, snowTo, step)
+        fog = toward(fog, fogTo, step)
+        grey = toward(grey, greyTo, step)
+        smog = toward(smog, smogTo, step)
+        through = toward(through, throughTo, step)
+        return rain != rainTo || snow != snowTo || fog != fogTo || grey != greyTo || smog != smogTo || through != throughTo
+    }
+
+    private fun toward(from: Float, to: Float, step: Float): Float =
+        if (from < to) kotlin.math.min(to, from + step) else kotlin.math.max(to, from - step)
+
+    companion object {
+        const val EASE_SECONDS = 4.0
+    }
 }
 
 private val OVERCAST = Color(0xFFA9AFB9)
@@ -155,6 +208,8 @@ internal fun DrawScope.drawWeather(
     graphics: Graphics,
     fadingFrom: ImageBitmap? = null,
     fade: Float = 1f,
+    /** The rain, snow and fog as eased; straight from [look] if null. */
+    eased: WeatherEase? = null,
 ) {
     val texture = clouds?.forCloud(look.cloud)
     if (graphics.cloudShadows && sunStrength > 0f) {
@@ -163,18 +218,19 @@ internal fun DrawScope.drawWeather(
         if (fadingFrom != null && fadingFrom !== texture && fade < 1f) cloudShadows(fadingFrom, camera, drift, alpha * (1f - fade))
         if (texture != null) cloudShadows(texture, camera, drift, alpha * if (fadingFrom !== texture) fade else 1f)
     }
+    val falling = look.intensity / 100f
+    val rainLevel = eased?.rain ?: if (look.precipitation == Precipitation.Rain) falling else 0f
+    val snowLevel = eased?.snow ?: if (look.precipitation == Precipitation.Snow) falling else 0f
+    val fog = eased?.fog ?: if (look.fog) 1f else 0f
     if (graphics.particles > 0f) {
-        when (look.precipitation) {
-            Precipitation.Rain -> rain(look, fallTime, graphics.particles)
-            Precipitation.Snow -> snow(look, fallTime, graphics.particles)
-            Precipitation.None -> {}
-        }
+        if (rainLevel > 0f) rain(look, rainLevel, fallTime, graphics.particles)
+        if (snowLevel > 0f) snow(look, snowLevel, fallTime, graphics.particles)
     }
-    if (look.fog) {
-        drawRect(FOG, alpha = 0.32f)
+    if (fog > 0f) {
+        drawRect(FOG, alpha = 0.32f * fog)
         // Banks of thicker fog drifting through.
         if (graphics.cloudShadows && clouds != null) {
-            cloudShadows(clouds.levels[1], camera, drift * 0.4f, 0.16f, colour = FOG_BANK, scale = 0.6f)
+            cloudShadows(clouds.levels[1], camera, drift * 0.4f, 0.16f * fog, colour = FOG_BANK, scale = 0.6f)
         }
     }
 }
@@ -218,8 +274,8 @@ private fun DrawScope.cloudShadows(
 }
 
 /** Streaks falling fast and slanting with the wind. */
-private fun DrawScope.rain(look: WeatherLook, time: Double, amount: Float) {
-    val count = (look.intensity / 100f * amount * size.width * size.height / (22f * density * 22f * density)).toInt().coerceAtMost(900)
+private fun DrawScope.rain(look: WeatherLook, level: Float, time: Double, amount: Float) {
+    val count = (level * amount * size.width * size.height / (22f * density * 22f * density)).toInt().coerceAtMost(900)
     val fall = 1100f * density
     val length = 16f * density
     val slant = look.windX * look.wind * 0.6f
@@ -236,8 +292,8 @@ private fun DrawScope.rain(look: WeatherLook, time: Double, amount: Float) {
 }
 
 /** Flakes drifting down and swaying, carried along by the wind. */
-private fun DrawScope.snow(look: WeatherLook, time: Double, amount: Float) {
-    val count = (look.intensity / 100f * amount * size.width * size.height / (26f * density * 26f * density)).toInt().coerceAtMost(700)
+private fun DrawScope.snow(look: WeatherLook, level: Float, time: Double, amount: Float) {
+    val count = (level * amount * size.width * size.height / (26f * density * 26f * density)).toInt().coerceAtMost(700)
     val fall = 70f * density
     val carry = look.windX * look.wind * 60f * density
     val swing = (time * 1.3).mod(2 * PI).toFloat()

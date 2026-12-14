@@ -31,6 +31,9 @@ class GameState(val city: City) {
 
     private val changed = ArrayList<Int>()
 
+    // Whether [changed] holds a change the player made: an action, undo or redo.
+    private var edited = false
+
     /** What the days raised, waiting for the screen to take it. */
     private val events = ArrayList<CityEvent>()
 
@@ -86,6 +89,7 @@ class GameState(val city: City) {
                     // Tiles it changed beyond its own, such as the paths to what it cleared.
                     city.takeTownChanges { changed += it }
                     for (i in plan.changes) changed += i
+                    edited = true
                     city.refreshViews()
                 }
             }
@@ -107,7 +111,10 @@ class GameState(val city: City) {
     private fun changing(step: () -> Plan?): Plan? {
         val plan = locked {
             step()?.also { plan ->
-                if (plan.ok) for (i in plan.changes) changed += i
+                if (plan.ok) {
+                    for (i in plan.changes) changed += i
+                    edited = true
+                }
                 city.refreshViews()
             }
         }
@@ -206,9 +213,20 @@ class GameState(val city: City) {
         city.healthFunding = health.coerceAtMost(cap)
     }
 
-    /** Hands over the tiles changed since the last call, as map indices; none this frame if the sim has the town. */
-    fun takeChanges(each: (Int) -> Unit) {
-        val got = tryLocked { changed.toIntArray().also { changed.clear() } } ?: return
+    /**
+     * Hands over the tiles changed since the last call, as map indices, and
+     * calls [byPlayer] if the player made any of them (an action, undo or
+     * redo). None this frame if the sim has the town, and then false.
+     */
+    fun takeChanges(byPlayer: () -> Unit = {}, each: (Int) -> Unit): Boolean {
+        var mine = false
+        val got = tryLocked {
+            mine = edited
+            edited = false
+            changed.toIntArray().also { changed.clear() }
+        } ?: return false
+        if (mine) byPlayer()
         for (i in got) each(i)
+        return true
     }
 }

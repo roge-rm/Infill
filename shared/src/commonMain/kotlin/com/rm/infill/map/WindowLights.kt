@@ -46,26 +46,37 @@ class WindowLights(
     companion object {
         const val ROW = 4096
 
-        /** How many stages a night has: see [stage]. */
-        const val STAGES = 6
+        /**
+         * How many stages a night has: one for each hour, so the windows go
+         * off a few at a time through the evening and on again before dawn,
+         * each change fading in over [MapRenderer.FADE_SECONDS]. Only the
+         * lights are baked again at each, over the map already baked.
+         */
+        const val STAGES = 24
+
+        /** The stage of the night at [hour]: the hour it's in, or the first of a run of hours with the same shares, so those aren't baked again. */
+        fun stage(hour: Float): Int = FIRST_ALIKE[hour.toInt().mod(STAGES)]
 
         /**
-         * The stage of the night at [hour]: the evening, late evening, around
-         * midnight, small hours, before dawn and the morning. Chunks are baked
-         * again at each, so there are only a few.
+         * Out of 256, the share of windows lit at each hour from midnight, in
+         * homes and at work. Through the evening each is lower than the one
+         * before and towards dawn higher, and a window lit at a lower share
+         * is lit at every higher one, so only a few change at a time.
          */
-        fun stage(hour: Float): Int = when {
-            hour >= 16f && hour < 20f -> 0
-            hour >= 20f && hour < 23f -> 1
-            hour >= 23f || hour < 1f -> 2
-            hour < 4f -> 3
-            hour < 6f -> 4
-            else -> 5
-        }
+        val HOME_SHARE = intArrayOf(
+            90, 60, 35, 18, 28, 45, 80, 130, 130, 130, 130, 130,
+            130, 130, 130, 160, 200, 200, 200, 195, 182, 165, 140, 112,
+        )
+        val WORK_SHARE = intArrayOf(
+            25, 19, 14, 12, 14, 16, 40, 80, 80, 80, 80, 80,
+            80, 80, 80, 115, 150, 150, 135, 100, 70, 55, 42, 32,
+        )
 
-        /** Out of 256, the share of windows lit at each stage, in homes and at work. */
-        val HOME_SHARE = intArrayOf(200, 165, 90, 18, 45, 130)
-        val WORK_SHARE = intArrayOf(150, 55, 25, 12, 16, 80)
+        private val FIRST_ALIKE = IntArray(STAGES) { h ->
+            var s = h
+            while (s > 0 && HOME_SHARE[s - 1] == HOME_SHARE[h] && WORK_SHARE[s - 1] == WORK_SHARE[h]) s--
+            s
+        }
 
         /** Lamplight in homes, two tones of it, and cooler light at work. */
         val HOME_COLOURS = intArrayOf(0xFFC45C, 0xFFD88A)

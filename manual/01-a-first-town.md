@@ -46,7 +46,7 @@ Each month the town collects taxes and pays upkeep on everything you've built. T
 
 Each month is one day and night on screen. The button in the strip pauses, and the speed button beside it steps through the speeds. Hold it to go back to normal. When a new era arrives the game pauses and says what it brings.
 
-At night the windows of lived-in buildings light up, fewer of them late at night. Street lamps go from gas to electric, then orange sodium and white LED as the eras go by. Headlights, traffic lights and sirens show in the dark.
+At night the windows of lived-in buildings light up, going out a few at a time through the evening and coming on again before dawn. Street lamps go from gas to electric, then orange sodium and white LED as the eras go by. Headlights, traffic lights and sirens show in the dark.
 
 ## Saving
 
