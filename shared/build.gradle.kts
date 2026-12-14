@@ -59,7 +59,11 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
         }
         val desktopTest by getting {
-            dependencies { implementation(kotlin("test")) }
+            dependencies {
+                implementation(kotlin("test"))
+                // Skia's native library, for tests that bake and draw the map.
+                implementation(compose.desktop.currentOs)
+            }
         }
         val desktopMain by getting {
             dependencies {

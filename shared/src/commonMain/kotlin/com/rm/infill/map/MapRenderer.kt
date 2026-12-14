@@ -66,7 +66,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         val image: ImageBitmap,
         val roofs: ImageBitmap?,
         val lights: ImageBitmap? = null,
-        /** Open water and leafy trees in the chunk at the closest level, as rectangles of tiles for [drawLife]. */
+        /** Open water and leafy trees in the chunk at the closest level, as rectangles of pixels on the map for [MapLife]. */
         val water: IntArray = NO_RECTS,
         val trees: IntArray = NO_RECTS,
     )
@@ -516,7 +516,11 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         if (r.lights >= 0 && reuse != null) return bakeLights(r, reuse)
         val level = r.level
         val s = TILE shr level
-        val surface = newSurface(atlas, level, CHUNK * s, roofs = exact)
+        // At the closest level the bake notes what reaches up over the water and trees, for their life.
+        val life = level == 0 && graphics.life
+        val plain = newSurface(atlas, level, CHUNK * s, roofs = exact)
+        val reach = if (life) Reach(plain, CHUNK, level) else null
+        val surface = reach ?: plain
         val x0 = r.cx * CHUNK
         val y0 = r.cy * CHUNK
         val x1 = min(x0 + CHUNK, map.width)
@@ -653,7 +657,9 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
             if (map.terrain[i] == Terrain.TREES) {
                 // Trees in the worst of the grime lose their leaves.
                 val treeBase = if (map.grimeLevel(i) == 3 && r.look != Atlas.SNOW) Atlas.BARE * Atlas.PER_LOOK else base
+                reach?.trees = true
                 surface.blend(treeBase + treeSprite(tx, ty), (tx - x0) * s, (ty - y0) * s)
+                reach?.trees = false
             } else {
                 // A lot cleared lately shows as dug ground until the town builds on it.
                 if (map.rubble[i].toInt() != 0 && map.terrain[i] != Terrain.WATER && map.road[i] == Road.NONE && map.rail[i] == Rail.NONE) {
@@ -667,11 +673,10 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         }
         surface.raiseAbove(BakeSurface.NO_ROOFS)
         r.plumes = stacks.toIntArray()
-        val life = level == 0 && graphics.life
         val day = Baked(
             surface.finish(), surface.finishRoofs(),
-            water = if (life) tileRects(x0, y0, x1, y1) { x, y -> openWater(x, y) } else NO_RECTS,
-            trees = if (life) tileRects(x0, y0, x1, y1) { x, y -> leafy(x, y) } else NO_RECTS,
+            water = if (reach != null) lifeRects(x0, y0, x1, y1, s) { x, y, part -> openWater(x, y, reach.clear[(y - y0) * CHUNK + x - x0], part) } else NO_RECTS,
+            trees = if (reach != null) lifeRects(x0, y0, x1, y1, s) { x, y, part -> leafy(x, y, reach.clearOfBuilt[(y - y0) * CHUNK + x - x0], part) } else NO_RECTS,
         )
         return if (r.lights >= 0) bakeLights(r, day) else day
     }
@@ -825,32 +830,33 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
 
     private fun land(x: Int, y: Int) = map.inside(x, y) && map.terrainAt(x, y) != Terrain.WATER
 
-    /** Water with water all round, nothing on it and nothing below reaching up over it, for the shimmer. */
-    private fun openWater(x: Int, y: Int): Boolean {
+    /**
+     * The part of water tile [x], [y] that shimmers, into [part] as left, top,
+     * right and bottom: clear of the shore and the top [clear] rows, as far as
+     * nothing from below reaches up over it. False if there's none.
+     */
+    private fun openWater(x: Int, y: Int, clear: Int, part: IntArray): Boolean {
         val i = map.index(x, y)
         if (map.terrain[i] != Terrain.WATER || map.building[i] != 0 || map.road[i] != Road.NONE || map.rail[i] != Rail.NONE) return false
         if (map.bridge[i].toInt() != 0) return false
-        for (dy in -1..1) for (dx in -1..1) if (land(x + dx, y + dy)) return false
-        return clearBelow(x, y)
+        val top = if (land(x, y - 1) || land(x - 1, y - 1) || land(x + 1, y - 1)) SHORE_IN else 0
+        val bottom = if (land(x, y + 1) || land(x - 1, y + 1) || land(x + 1, y + 1)) TILE - SHORE_IN else TILE
+        part[0] = if (land(x - 1, y)) SHORE_IN else 0
+        part[1] = top
+        part[2] = if (land(x + 1, y)) TILE - SHORE_IN else TILE
+        part[3] = min(bottom, clear)
+        return part[3] - part[1] >= LIFE_LEAST
     }
 
-    /** Trees in leaf with nothing below reaching up over them, for the leaves moving. */
-    private fun leafy(x: Int, y: Int): Boolean {
+    /** The part of tree tile [x], [y] in leaf whose leaves move, as for [openWater]. */
+    private fun leafy(x: Int, y: Int, clear: Int, part: IntArray): Boolean {
         val i = map.index(x, y)
         if (map.terrain[i] != Terrain.TREES || map.buildingType[i].toInt() != 0 || map.grimeLevel(i) == 3) return false
-        return clearBelow(x, y, trees = false)
-    }
-
-    /** No sprite in the rows below that could reach up onto tile [x], [y]; trees below count unless [trees] is false. */
-    private fun clearBelow(x: Int, y: Int, trees: Boolean = true): Boolean {
-        for (k in 1..SPRITE_ROWS) {
-            if (!map.inside(x, y + k)) return true
-            val j = map.index(x, y + k)
-            if (map.buildingType[j].toInt() != 0 || map.streetTrees[j].toInt() != 0) return false
-            if (trees && map.terrain[j] == Terrain.TREES) return false
-            if (map.power[j] != Power.NONE && !map.cable(j) || map.phone[j].toInt() != 0 && !map.duct(j)) return false
-        }
-        return true
+        part[0] = 0
+        part[1] = 0
+        part[2] = TILE
+        part[3] = clear
+        return clear >= LIFE_LEAST
     }
 
     /**
@@ -1741,6 +1747,12 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
 
         private val NO_PLUMES = IntArray(0)
         val NO_RECTS = IntArray(0)
+
+        /** How far the shore art reaches into a water tile at the closest level, 5 pixels, and a pixel more. */
+        private const val SHORE_IN = 6
+
+        /** The fewest pixel rows of a tile worth giving life to. */
+        private const val LIFE_LEAST = 4
 
         /** Bakes of a chunk dropped in a row, as the map changed under them, before one's kept anyway. */
         private const val MOST_DROPS = 3

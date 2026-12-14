@@ -48,6 +48,83 @@ internal fun tileRects(x0: Int, y0: Int, x1: Int, y1: Int, test: (Int, Int) -> B
 }
 
 /**
+ * The open parts of the tiles from [x0], [y0] up to [x1], [y1], as rectangles
+ * of [s] pixel tiles, each as x, y, width and height in pixels on the map.
+ * [open] puts a tile's open part into its array as left, top, right and
+ * bottom within the tile, or returns false if none is. Whole tiles are
+ * joined as in [tileRects]; the rest go in one by one.
+ */
+internal fun lifeRects(x0: Int, y0: Int, x1: Int, y1: Int, s: Int, open: (Int, Int, IntArray) -> Boolean): IntArray {
+    val part = IntArray(4)
+    val parts = ArrayList<Int>()
+    val whole = tileRects(x0, y0, x1, y1) { x, y ->
+        if (!open(x, y, part)) return@tileRects false
+        if (part[0] == 0 && part[1] == 0 && part[2] == s && part[3] == s) return@tileRects true
+        parts += x * s + part[0]
+        parts += y * s + part[1]
+        parts += part[2] - part[0]
+        parts += part[3] - part[1]
+        false
+    }
+    if (parts.isEmpty() && whole.isEmpty()) return MapRenderer.NO_RECTS
+    val out = IntArray(whole.size + parts.size)
+    for (i in whole.indices) out[i] = whole[i] * s
+    for (i in parts.indices) out[whole.size + i] = parts[i]
+    return out
+}
+
+/**
+ * A surface that notes how far sprites reach up over the tiles above their
+ * own, for the water and leaves: for each of the [tiles] by [tiles] in the
+ * chunk, how many pixel rows from its top are clear of anything drawn from
+ * below, at [level].
+ */
+internal class Reach(private val inner: BakeSurface, private val tiles: Int, private val level: Int) : BakeSurface by inner {
+    private val s = MapRenderer.TILE shr level
+
+    /** Rows clear of every sprite from below. */
+    val clear = IntArray(tiles * tiles) { s }
+
+    /** Rows clear of sprites from below other than trees. */
+    val clearOfBuilt = IntArray(tiles * tiles) { s }
+
+    /** Set while trees are drawn. */
+    var trees = false
+
+    override fun copy(index: Int, dx: Int, dy: Int) {
+        inner.copy(index, dx, dy)
+        note(index, dx, dy)
+    }
+
+    override fun blend(index: Int, dx: Int, dy: Int) {
+        inner.blend(index, dx, dy)
+        note(index, dx, dy)
+    }
+
+    // The whole width of the sprite's rectangle counts, see-through or not.
+    private fun note(index: Int, dx: Int, dy: Int) {
+        val r = index * 5
+        val top = dy - (Atlas.rects[r + 4] shr level)
+        if (top >= dy) return
+        val w = Atlas.rects[r + 2] shr level
+        val c0 = max(0, floorDiv(dx, s))
+        val c1 = min(tiles - 1, floorDiv(dx + w - 1, s))
+        val row0 = max(0, floorDiv(top, s))
+        val row1 = min(tiles - 1, floorDiv(dy, s) - 1)
+        for (row in row0..row1) {
+            val from = max(0, top - row * s)
+            for (c in c0..c1) {
+                val k = row * tiles + c
+                if (from < clear[k]) clear[k] = from
+                if (!trees && from < clearOfBuilt[k]) clearOfBuilt[k] = from
+            }
+        }
+    }
+
+    private fun floorDiv(a: Int, b: Int): Int = if (a >= 0) a / b else -((-a + b - 1) / b)
+}
+
+/**
  * The patterns drawn over open water and leafy trees at the closest level: a
  * scatter of light streaks on the water, scrolled two ways at once so they
  * glint where they cross, and dapples of light and shade on the trees. Made
@@ -85,7 +162,6 @@ internal class MapLife {
         val sx = ((time * vx) % SIZE).toFloat() + shift
         val sy = ((time * vy) % SIZE).toFloat() + shift
         val brush = if (water) this@MapLife.water else leaves
-        val t = MapRenderer.TILE.toFloat()
         withTransform({
             translate(camera.originX(size) + sx * k, camera.originY(size) + sy * k)
             scale(k, k, Offset.Zero)
@@ -96,7 +172,7 @@ internal class MapLife {
                 if (rects.isNotEmpty()) any = true
                 var i = 0
                 while (i < rects.size) {
-                    drawRect(brush, Offset(rects[i] * t - sx, rects[i + 1] * t - sy), Size(rects[i + 2] * t, rects[i + 3] * t))
+                    drawRect(brush, Offset(rects[i] - sx, rects[i + 1] - sy), Size(rects[i + 2].toFloat(), rects[i + 3].toFloat()))
                     i += 4
                 }
             }
@@ -120,11 +196,11 @@ internal class MapLife {
         fun streaks(): IntArray {
             val px = IntArray(SIZE * SIZE)
             val r = Random(7)
-            repeat(16) {
+            repeat(9) {
                 val x = r.nextInt(SIZE)
                 val y = r.nextInt(SIZE)
                 val len = 3 + r.nextInt(5)
-                val peak = 70 + r.nextInt(60)
+                val peak = 50 + r.nextInt(50)
                 for (j in 0 until len) {
                     val edge = min(j, len - 1 - j)
                     val a = if (edge == 0) peak / 3 else peak
