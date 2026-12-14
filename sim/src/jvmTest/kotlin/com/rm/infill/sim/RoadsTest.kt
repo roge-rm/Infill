@@ -179,9 +179,14 @@ class RoadsTest {
             repeat(3 * 365) { c.tick() }
             return c
         }
-        val dirt = town(RoadType.DIRT)
-        val street = town(RoadType.STREET)
-        assertTrue(street.stats.commute < dirt.stats.commute, "street ${street.stats.commute} min, dirt ${dirt.stats.commute} min")
+        // The commute layer in half minutes, averaged over the homes, as whole minutes are too coarse here.
+        fun halfMinutes(c: City): Double {
+            val v = c.map.commute.map { it.toInt() and 0xff }.filter { it in 1..254 }
+            return v.average()
+        }
+        val dirt = halfMinutes(town(RoadType.DIRT))
+        val street = halfMinutes(town(RoadType.STREET))
+        assertTrue(street < dirt * 0.9, "street $street, dirt $dirt half minutes")
     }
 
     /** A big town's month of trips: a street grid over the whole map, with homes and jobs all along it. */
