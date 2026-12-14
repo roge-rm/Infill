@@ -74,7 +74,11 @@ val launcher = if (ccache) "-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPI
 fun containerArgs(image: String): String {
     val cache = File(System.getProperty("user.home"), ".cache/ccache-containers/$image")
     if (ccache) cache.mkdirs()
-    return "-v '${rootProject.projectDir.absolutePath}':'${rootProject.projectDir.absolutePath}'" +
+    val repo = rootProject.projectDir.absolutePath
+    // The build folder is mounted too when infill.buildRoot puts it outside the repo.
+    val out = layout.buildDirectory.get().asFile.absoluteFile.also { it.mkdirs() }.path
+    val outMount = if (out.startsWith("$repo/")) "" else " -v '$out':'$out'"
+    return "-v '$repo':'$repo'$outMount" +
         if (ccache) " -v '$cache':/ccache -e CCACHE_DIR=/ccache" else ""
 }
 
