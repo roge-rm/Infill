@@ -544,10 +544,11 @@ fun MapView(
         if (traffic) {
             drawSignals(map, camera, travelTime, behind, night)
             val sample = game.city.tripSample
-            transitFleet.update(map, game.city.lineStatesById(), travelTime, realTime)
-            // Traffic waits for trams and buses only where they're drawn.
+            // Traffic and trams and buses wait for each other only where they're drawn.
+            val shared = transitShown(camera)
+            transitFleet.update(map, game.city.lineStatesById(), travelTime, realTime, if (shared) movers else null, stopped)
             movers.update(
-                sample, map, travelTime, realTime, graphics.movers, stopped, if (transitShown(camera)) transitFleet else null, game.revision,
+                sample, map, travelTime, realTime, graphics.movers, stopped, if (shared) transitFleet else null, services, game.revision,
                 hour, wet = weather.precipitation != Precipitation.None, running = running,
             )
             // No trips to follow, in a new town say, or graphics too low for them: traffic looping by last month's
@@ -564,7 +565,7 @@ fun MapView(
             }
             with(movers) { draw(map, camera, game.city.year, behind, night) }
             drawTransit(map, camera, transitFleet, behind, night)
-            services.update(game.city.callouts, map, travelTime, game.city.year)
+            services.update(game.city.callouts, map, travelTime, game.city.year, movers, stopped)
             with(services) { draw(map, camera, game.city.year, realTime, behind, night) }
         }
         layer.end(this, camera, MapRenderer.SHADOW_ALPHA * sun.strength, roofs = renderer.exact)

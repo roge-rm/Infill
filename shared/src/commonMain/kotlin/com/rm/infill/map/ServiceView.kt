@@ -10,6 +10,7 @@ import com.rm.infill.sim.Balance
 import com.rm.infill.sim.Callout
 import com.rm.infill.sim.CalloutKind
 import com.rm.infill.sim.CityMap
+import com.rm.infill.sim.Junction
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -19,8 +20,10 @@ import kotlin.math.sqrt
  * The service vehicles out on the roads: each callout from the sim is driven
  * once, along its route and through its stops, then it's gone. Each eases
  * into and out of its stops, and fades in as it sets off and out as it gets
- * back. Kept for the life of the map view; moved on by the travel clock, so
- * they stop when the game's paused.
+ * back. Without its lights on it stops at lights and queues in traffic; with
+ * them it goes down the middle of the road, the cars ahead pull over for it,
+ * and it goes through red lights slowly. Kept for the life of the map view;
+ * moved on by the travel clock, so they stop when the game's paused.
  */
 internal class ServiceTrips {
     private class Trip(val c: Callout) {
@@ -31,6 +34,10 @@ internal class ServiceTrips {
         var v = 0f
         /** The next of its stops. */
         var next = 0
+        /** Whether its lights are on, how far right of the middle of the road it is, in tiles, and how long it's been held by traffic, in seconds, or below 0 while it goes on through it. */
+        var lights = false
+        var side = KERB
+        var held = 0f
         /** On its way out, lights on if it's urgent. */
         val out get() = next == 0
     }
@@ -39,9 +46,16 @@ internal class ServiceTrips {
     private var newest = 0
     private var last = Double.NaN
     private val point = FloatArray(3)
+    /** Each one out in a lane after the last update, for the traffic to queue behind. */
+    val users = RoadUsers()
+    /** What [roomAhead] found: how far to the line of lights it goes through slowly, or MAX_VALUE. */
+    private var creep = Float.MAX_VALUE
 
-    /** Picks up new callouts and moves every trip on to [time], in [year]. */
-    fun update(callouts: List<Callout>, map: CityMap, time: Double, year: Int) {
+    /**
+     * Picks up new callouts and moves every trip on to [time], in [year],
+     * through the traffic of [lanes] and waiting short of the [stopped] tiles.
+     */
+    fun update(callouts: List<Callout>, map: CityMap, time: Double, year: Int, lanes: TripMovers? = null, stopped: Tiles? = null) {
         val dt = if (last.isNaN()) 0f else (time - last).toFloat().coerceIn(0f, MAX_STEP)
         last = time
         for (k in callouts.indices) {
@@ -55,6 +69,10 @@ internal class ServiceTrips {
         while (k >= 0) {
             val t = trips[k--]
             val c = t.c
+            t.lights = lit(t, map, year)
+            // Over to the curb while it's stopped, out toward the middle with its lights on.
+            val side = if (t.wait > 0f) PARK_SIDE else if (t.lights) LIT_SIDE else KERB
+            t.side = if (t.side < side) min(side, t.side + dt * SIDE_RATE) else max(side, t.side - dt * SIDE_RATE)
             if (t.wait > 0f) {
                 t.wait -= dt
                 // A fire engine stays till the fire's out.
@@ -63,15 +81,24 @@ internal class ServiceTrips {
             }
             val speed = when {
                 horseDrawn(c.kind, year) -> if (c.urgent && t.out) HORSE_URGENT_TILES else SLOW_TILES
-                lit(t, map, year) -> URGENT_TILES
+                t.lights -> URGENT_TILES
                 else -> SLOW_TILES
             }
             // Easing toward its speed, and braking in time for its next stop or the end.
             val stop = c.stops.getOrNull(t.next)
             val end = (c.route.size - 1).toFloat()
             var v = if (t.v < speed) min(speed, t.v + ACCEL * dt) else max(speed, t.v - DECEL * dt)
-            val room = (stop?.toFloat() ?: end) - t.pos
+            var room = (stop?.toFloat() ?: end) - t.pos
+            room = min(room, roomAhead(t, map, lanes, stopped, time) + aheadV * aheadV / (2 * DECEL))
             v = min(v, if (room <= 0f) 0f else DECEL * (sqrt(dt * dt + 2 * room / DECEL) - dt))
+            // Slowly through a red light.
+            if (creep < Float.MAX_VALUE) v = min(v, sqrt(CREEP_TILES * CREEP_TILES + 2 * DECEL * max(0f, creep)))
+            // Held by traffic too long: on through it for a while, so nothing locks up for good.
+            t.held = when {
+                t.held < 0f -> min(0f, t.held + dt)
+                byTraffic && v < STILL_TILES -> if (t.held + dt > HELD_MOST) -THROUGH else t.held + dt
+                else -> 0f
+            }
             t.v = v
             t.pos += dt * v
             if (stop != null && t.pos >= stop - ARRIVED) {
@@ -82,7 +109,151 @@ internal class ServiceTrips {
             }
             if (t.pos >= end - ARRIVED) trips.removeAt(k + 1)
         }
+        noteUsers(map, time, lanes)
     }
+
+    /** What [roomAhead] found: the speed of the one ahead, and whether traffic held it rather than lights. */
+    private var aheadV = 0f
+    private var byTraffic = false
+
+    /**
+     * How far [t] can go before it must stand: at the line of a crossing a
+     * train's on, or of lights that hold it, or behind the traffic ahead in
+     * its lane. With its lights on it only waits at a red light for those
+     * across to clear the crossing, and not for long, and [creep] is how far
+     * it is to the line.
+     */
+    private fun roomAhead(t: Trip, map: CityMap, lanes: TripMovers?, stopped: Tiles?, time: Double): Float {
+        aheadV = 0f
+        byTraffic = false
+        creep = Float.MAX_VALUE
+        val c = t.c
+        val route = c.route
+        val n = route.size
+        val w = map.width
+        val half = LENGTH[c.kind.ordinal] / 2
+        val j = floor(t.pos + 0.5f).toInt().coerceIn(0, n - 1)
+        var best = Float.MAX_VALUE
+        for (step in 1..2) {
+            val at = j + step
+            if (at > n - 1) break
+            val gap = at - 0.5f - half - LINE_SHORT - t.pos
+            if (gap < -LINE_PAST) continue
+            if (gap > LOOK_LIGHTS) break
+            val here = route[at - 1]
+            val next = route[at]
+            if (!besideOn(here, next, w)) continue
+            if (stopped?.contains(next) == true) {
+                best = max(0f, gap)
+                break
+            }
+            if (map.control[next] != Junction.LIGHTS || map.road[next].toInt() == 0) continue
+            val way = wayTo(here, next)
+            val light = signal(next, here % w == next % w, time)
+            val holds = if (t.lights) {
+                if (light != LIGHT_GREEN) creep = min(creep, gap)
+                // Waits only for those already on the crossing, and not for long.
+                t.held >= 0f && lanes?.crossBusy(next, way, onlyOn = true) == true
+            } else {
+                when (light) {
+                    LIGHT_GREEN -> lanes?.crossBusy(next, way) == true
+                    LIGHT_AMBER -> gap >= t.v * t.v / (2 * DECEL)
+                    else -> true
+                }
+            }
+            if (holds) {
+                best = max(0f, gap)
+                byTraffic = t.lights
+                break
+            }
+        }
+        if (lanes == null) return best
+        val prev = if (j > 0) route[j - 1] else -1
+        val here = route[j]
+        val next = if (j < n - 1) route[j + 1] else -1
+        val u = t.pos + 0.5f - j
+        val key = routeKey(prev, here, next, 0f, w)
+        if (key < 0) return best
+        val exit = routeKey(prev, here, next, 1f, w)
+        val nextKey = if (next >= 0 && besideOn(here, next, w)) routeKey(here, next, if (j < n - 2) route[j + 2] else -1, 0f, w) else -1
+        val chain = if (u >= 0.5f) exit else key
+        if (t.held < 0f) {
+            // Going on through: the cars ahead pull over for it.
+            lanes.yieldTo(chain, exit, u, YIELD_REACH, nextKey, time)
+            return best
+        }
+        // With its lights on the cars pull over for it, so only trams, buses and other service vehicles hold it.
+        val r = lanes.laneRoom(chain, exit, u, half, nextKey, owner(t), cars = !t.lights)
+        if (r < best) {
+            best = r
+            aheadV = lanes.roomV
+            // Behind one with its lights on, or going on through, it waits as long as it takes.
+            byTraffic = !through(lanes.roomOwner)
+        }
+        return best
+    }
+
+    /** Notes where each is in the lanes, for [users], and has the cars ahead of each with its lights on pull over at [time]. */
+    private fun noteUsers(map: CityMap, time: Double, lanes: TripMovers?) {
+        users.clear()
+        val w = map.width
+        for (k in trips.indices) {
+            val t = trips[k]
+            // Stopped at the curb, out of the traffic's way.
+            if (t.wait > 0f) continue
+            val route = t.c.route
+            val n = route.size
+            val j = floor(t.pos + 0.5f).toInt().coerceIn(0, n - 1)
+            val here = route[j]
+            if (map.road[here].toInt() == 0) continue
+            val prev = if (j > 0) route[j - 1] else -1
+            val next = if (j < n - 1) route[j + 1] else -1
+            val u = t.pos + 0.5f - j
+            val key = routeKey(prev, here, next, u, w)
+            if (key < 0) continue
+            users.add(key, u, LENGTH[t.c.kind.ordinal] / 2, t.v, owner(t))
+            if (t.lights && lanes != null) {
+                val nextKey = if (next >= 0 && besideOn(here, next, w)) routeKey(here, next, if (j < n - 2) route[j + 2] else -1, 0f, w) else -1
+                lanes.yieldTo(key, routeKey(prev, here, next, 1f, w), u, YIELD_REACH, nextKey, time)
+            }
+        }
+    }
+
+    /**
+     * Marks in [lanes] each crossing a service vehicle with its lights on is
+     * on or about to come onto, so traffic across waits for it.
+     */
+    fun markLit(map: CityMap, lanes: TripMovers) {
+        for (k in trips.indices) {
+            val t = trips[k]
+            if (!t.lights || t.wait > 0f) continue
+            val route = t.c.route
+            val n = route.size
+            val half = LENGTH[t.c.kind.ordinal] / 2
+            val back = floor(t.pos - half + 0.5f).toInt().coerceIn(0, n - 1)
+            val body = floor(t.pos + half + 0.5f).toInt()
+            val front = floor(t.pos + half + TRANSIT_LEAD + 0.5f).toInt().coerceIn(0, n - 1)
+            for (j in back..front) {
+                val i = route[j]
+                val control = map.control[i]
+                if (control == Junction.NONE || control == Junction.INTERCHANGE || map.road[i].toInt() == 0) continue
+                lanes.markOther(i, if (j > 0 && besideOn(route[j - 1], i, map.width)) wayTo(route[j - 1], i) else -1, j <= body)
+            }
+        }
+    }
+
+    /** Whether [owner] is a service vehicle with its lights on or going on through traffic. */
+    private fun through(owner: Int): Boolean {
+        if (owner >= 0) return false
+        for (k in trips.indices) {
+            val t = trips[k]
+            if (owner(t) == owner) return t.lights || t.held < 0f
+        }
+        return false
+    }
+
+    /** A number of [t]'s own among all trams, buses and service vehicles, below 0 so none share one. */
+    private fun owner(t: Trip) = -t.c.id - 1
 
     /**
      * Whether a trip has its lights going: a fire engine out to the fire and
@@ -116,7 +287,7 @@ internal class ServiceTrips {
             val n = route.size
             val i = floor(trip.pos + 0.5f).toInt().coerceIn(0, n - 1)
             val u = (trip.pos + 0.5f - i).coerceIn(0f, 1f)
-            pointThroughInto(if (i > 0) route[i - 1] else -1, route[i], if (i < n - 1) route[i + 1] else -1, u, map.width, KERB, point)
+            pointThroughInto(if (i > 0) route[i - 1] else -1, route[i], if (i < n - 1) route[i + 1] else -1, u, map.width, trip.side, point)
             val cx = point[0]
             val cy = point[1]
             val heading = point[2]
@@ -124,7 +295,7 @@ internal class ServiceTrips {
             // Behind a building, lights and all.
             if (behind(cx, cy)) continue
             val spot = camera.tileToScreen(cx, cy, size)
-            val lights = lit(trip, map, year)
+            val lights = trip.lights
             val shows = night != null && night.shows(cx, cy)
             // Fading in as it sets off and out as it gets back.
             val alpha = min(trip.pos, n - 1 - trip.pos).let { (it / FADE_TILES).coerceIn(0f, 1f) }
@@ -266,8 +437,28 @@ private const val DECEL = 2f
 private const val ARRIVED = 0.002f
 private const val FADE_TILES = 0.4f
 
-/** How far right of the middle of the road it keeps. */
+/** How far right of the middle of the road it keeps, with its lights on and stopped, and how fast it moves over, in tiles a second. */
 private const val KERB = 0.15f
+private const val LIT_SIDE = 0.04f
+private const val PARK_SIDE = 0.3f
+private const val SIDE_RATE = 0.4f
+
+/**
+ * With its lights on: how fast it goes through a red light, in tiles a
+ * second, and how far ahead of its middle the cars pull over for it, in tiles.
+ */
+private const val CREEP_TILES = 0.25f
+internal const val YIELD_REACH = 1.2f
+
+/**
+ * How far short of a crossing its front stops at the line, in tiles; below
+ * what speed in tiles a second it counts as held; how long traffic holds it
+ * before it goes on through, and for how long, in seconds.
+ */
+private const val LINE_SHORT = 0.02f
+private const val STILL_TILES = 0.02f
+private const val HELD_MOST = 20f
+private const val THROUGH = 3f
 
 /** Tiles a second: with lights on, a horse at the gallop, and otherwise. */
 private const val URGENT_TILES = 1.1f

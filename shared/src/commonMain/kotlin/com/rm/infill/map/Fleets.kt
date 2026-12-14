@@ -28,6 +28,20 @@ internal class Run {
     /** For trams and buses: where each is along the route in tiles, as [TransitFleet] places them, and whether it's standing. */
     var pos = FloatArray(4)
     var standing = BooleanArray(4)
+    /**
+     * For trams and buses held up in traffic or at lights: how many seconds
+     * each is behind its place on the timetable, how fast it's going through
+     * the timetable now, 1 on time, its speed in tiles a second, how far ahead
+     * of its front it claims a crossing, in tiles, and how long it's been held
+     * by traffic, in seconds, or below 0 while it goes on through it.
+     */
+    var late = FloatArray(4)
+    var rate = FloatArray(4)
+    var vel = FloatArray(4)
+    var lead = FloatArray(4)
+    var held = FloatArray(4)
+    /** Each one's phase when it was last placed, so the time the timetable moved on since is known. */
+    var placedPhase = DoubleArray(4)
 
     fun room(n: Int) {
         if (n <= phase.size) return
@@ -37,6 +51,22 @@ internal class Run {
         alpha = alpha.copyOf(size)
         pos = pos.copyOf(size)
         standing = standing.copyOf(size)
+        late = late.copyOf(size)
+        rate = rate.copyOf(size)
+        vel = vel.copyOf(size)
+        lead = lead.copyOf(size)
+        held = held.copyOf(size)
+        placedPhase = placedPhase.copyOf(size)
+    }
+
+    /** Has slot [i] on time and going at [rate] through the timetable, as a vehicle new to it. */
+    fun fresh(i: Int, rate: Float) {
+        late[i] = 0f
+        this.rate[i] = rate
+        vel[i] = 0f
+        lead[i] = 0f
+        held[i] = 0f
+        placedPhase[i] = phase[i]
     }
 
     /** Whether slot [i] has a vehicle in it, to draw. */
@@ -73,6 +103,9 @@ internal abstract class Fleet<R : Any> {
     private var seeds = 0
     private var lastTime = Double.NaN
     private var lastReal = Double.NaN
+    /** Seconds on the travel clock this update moved on by. */
+    protected var stepped = 0.0
+        private set
 
     abstract fun tiles(route: R): IntArray
     /** How many vehicles [route] has. */
@@ -90,6 +123,8 @@ internal abstract class Fleet<R : Any> {
     abstract fun start(run: Run, n: Int, count: Int, time: Double): Double
     /** Vehicle [i] of [run], at [phase] on the route [old], put on the run's route as it is now: its new phase, or NaN if it can't be found there. */
     abstract fun carry(run: Run, i: Int, old: IntArray, oldPeriod: Double, phase: Double): Double
+    /** Where in the cycle vehicle [i] of [run] is drawn, for spacing new ones. */
+    open fun drawnPhase(run: Run, i: Int): Double = run.phase[i]
     /** Called after each run is moved on, to place its vehicles. */
     open fun placed(run: Run) {}
 
@@ -99,6 +134,7 @@ internal abstract class Fleet<R : Any> {
         val fade = if (lastReal.isNaN()) 0f else (real - lastReal).toFloat().coerceIn(0f, MAX_STEP.toFloat())
         lastTime = time
         lastReal = real
+        stepped = dt
         if (routes !== routesSeen) match(routes, most, time)
         for (k in 0 until routeCount) want(runs[k], wanted(routes[k], most))
         var r = runs.size - 1
@@ -163,6 +199,7 @@ internal abstract class Fleet<R : Any> {
                         run.phase[i] = start(run, i, n, time)
                         run.state[i] = Run.RUNNING
                         run.alpha[i] = 1f
+                        run.fresh(i, 1f)
                     }
                     run.count = n
                 }
@@ -213,6 +250,7 @@ internal abstract class Fleet<R : Any> {
                         run.state[i] = Run.RUNNING
                         run.phase[i] = entry
                         run.alpha[i] = 0f
+                        run.fresh(i, 0f)
                     }
                     Run.LEAVING, Run.FADING -> run.state[i] = Run.RUNNING
                 }
@@ -227,7 +265,7 @@ internal abstract class Fleet<R : Any> {
         val gap = 1.0 / wanted
         for (i in 0 until run.count) {
             if (run.state[i] == Run.GONE) continue
-            val ahead = (run.phase[i] - entry).mod(1.0)
+            val ahead = (drawnPhase(run, i) - entry).mod(1.0)
             if (ahead < gap || 1.0 - ahead < gap / 2) return false
         }
         return true

@@ -71,6 +71,9 @@ internal class TripMovers {
         var v = 0f
         /** How far ahead of [dist] it's drawn, in tiles, after being put back at a line; eased away. */
         var shift = 0f
+        /** When a service vehicle with its lights on last asked it to pull over, on the travel clock, or -1, and how far over it is, 0 to 1. */
+        var yieldAt = -1.0
+        var pull = 0f
         /**
          * One of the extras on a road over capacity, the route tile it fades
          * out on while still moving, once past the jam, or [n] or more for
@@ -260,8 +263,30 @@ internal class TripMovers {
     private var walkFirst = DoubleArray(0)
     /** By tile and the way it's come onto: when a queue there last reached back to where it comes on, on the travel clock. */
     private var packedAt = DoubleArray(0)
-    /** The frame a tram or bus was last on or coming onto each crossing. */
+    /**
+     * The frame a tram, bus or service vehicle with its lights on was last on
+     * or coming onto each crossing, and the ways they came onto it: bits 0-3
+     * by way for those on it, 4-7 for those coming onto it.
+     */
     private var transitAt = IntArray(0)
+    private var transitWays = IntArray(0)
+    /**
+     * The trams, buses and service vehicles in a lane with the traffic, as
+     * they were when this update started, each one's chain, place, half its
+     * length and speed, listed by tile: [otherFirst] the first on each tile
+     * stamped with this frame in [otherStamp], [otherNext] the next on it.
+     */
+    private var otherCount = 0
+    private var otherKey = IntArray(0)
+    private var otherPos = FloatArray(0)
+    private var otherHalf = FloatArray(0)
+    private var otherVel = FloatArray(0)
+    private var otherNext = IntArray(0)
+    private var otherStamp = IntArray(0)
+    private var otherFirst = IntArray(0)
+    /** The same, kept for [laneRoom] between updates. */
+    private var transitUsers: RoadUsers? = null
+    private var serviceUsers: RoadUsers? = null
     /** The map revision last looked at, and each tile's junction control then. */
     private var revisionSeen = 0
     private var controlSeen = ByteArray(0)
@@ -286,8 +311,9 @@ internal class TripMovers {
      * there are fewer than [most] for a 128 tile square map. Vehicles wait
      * short of the [stopped] tiles, a level crossing with a train on it say,
      * stop for lights and stop signs, wait for a crossing to clear before
-     * going onto it, wait for a tram or bus of [transit] to cross, and queue
-     * behind the one ahead. One held still for [STILL_MOST] seconds leaves the
+     * going onto it, wait for a tram or bus of [transit] or a service vehicle
+     * of [services] with its lights on to cross, and queue behind the one
+     * ahead, those trams, buses and service vehicles included. One held still for [STILL_MOST] seconds leaves the
      * map, so no jam lasts for good. When [revision] moves on, those with a
      * crossing ahead whose control has changed find their way again. Up to
      * a third of them are extras on roads over capacity last month, each
@@ -298,7 +324,7 @@ internal class TripMovers {
      * moves; when the map fills they fade in over [FILL_FADE] seconds if
      * [running], or are there at once with the game paused.
      */
-    fun update(sample: TripSample, map: CityMap, time: Double, real: Double, most: Int, stopped: Tiles, transit: TransitFleet? = null, revision: Int = 0, hour: Float = 12f, wet: Boolean = false, running: Boolean = true) {
+    fun update(sample: TripSample, map: CityMap, time: Double, real: Double, most: Int, stopped: Tiles, transit: TransitFleet? = null, services: ServiceTrips? = null, revision: Int = 0, hour: Float = 12f, wet: Boolean = false, running: Boolean = true) {
         val dt = if (last.isNaN()) 0f else (time - last).toFloat().coerceIn(0f, MAX_STEP)
         last = time
         val fadeDt = if (lastReal.isNaN() || dt <= 0f) 0f else (real - lastReal).toFloat().coerceIn(0f, MAX_STEP)
@@ -341,6 +367,9 @@ internal class TripMovers {
             walkFirst = DoubleArray(map.size)
             packedAt = DoubleArray(map.size * 4).also { it.fill(-PACKED_HOLD.toDouble()) }
             transitAt = IntArray(map.size)
+            transitWays = IntArray(map.size)
+            otherStamp = IntArray(map.size)
+            otherFirst = IntArray(map.size)
             controlSeen = map.control.copyOf()
         }
         if (revision != revisionSeen) {
@@ -349,7 +378,11 @@ internal class TripMovers {
         }
         for (s in 0 until stopped.size) blocked[stopped[s]] = true
         frame++
-        if (transit != null) markTransit(map, transit) { transitAt[it] = frame }
+        if (transit != null) markTransit(map, transit) { tile, way, on -> markOther(tile, way, on) }
+        services?.markLit(map, this)
+        transitUsers = transit?.users
+        serviceUsers = services?.users
+        others()
         snapshot(map)
         // Last first, so one taken off swaps in one already moved.
         noting.room(movers.size)
@@ -395,6 +428,191 @@ internal class TripMovers {
         while (due >= 1f && movers.size - jams < want) {
             spawn(sample, map, time, partway = false)
             due -= 1f
+        }
+    }
+
+    /** Lists the trams, buses and service vehicles in a lane with the traffic by tile, for [ahead]. */
+    private fun others() {
+        otherCount = 0
+        val a = transitUsers
+        val b = serviceUsers
+        val total = (a?.count ?: 0) + (b?.count ?: 0)
+        if (otherKey.size < total) {
+            val room = total + total / 2 + 16
+            otherKey = IntArray(room)
+            otherPos = FloatArray(room)
+            otherHalf = FloatArray(room)
+            otherVel = FloatArray(room)
+            otherNext = IntArray(room)
+        }
+        if (a != null) for (o in 0 until a.count) other(a.key[o], a.pos[o], a.half[o], a.vel[o])
+        if (b != null) for (o in 0 until b.count) other(b.key[o], b.pos[o], b.half[o], b.vel[o])
+    }
+
+    private fun other(key: Int, pos: Float, half: Float, vel: Float) {
+        val o = otherCount++
+        otherKey[o] = key
+        otherPos[o] = pos
+        otherHalf[o] = half
+        otherVel[o] = vel
+        val tile = key / 12
+        if (tile >= otherStamp.size) return
+        if (otherStamp[tile] != frame) {
+            otherStamp[tile] = frame
+            otherFirst[tile] = -1
+        }
+        otherNext[o] = otherFirst[tile]
+        otherFirst[tile] = o
+    }
+
+    /** The nearest of the others in chain [key] further on than [p], or -1. */
+    private fun otherIn(key: Int, p: Float): Int {
+        if (otherCount == 0) return -1
+        val tile = key / 12
+        if (otherStamp[tile] != frame) return -1
+        var best = -1
+        var o = otherFirst[tile]
+        while (o >= 0) {
+            if (otherKey[o] == key && otherPos[o] > p && (best < 0 || otherPos[o] < otherPos[best])) best = o
+            o = otherNext[o]
+        }
+        return best
+    }
+
+    /** Whether one of the others in chain [key], put [shift] tiles on, is within [room] of [p] plus its own half length. */
+    private fun otherNear(key: Int, p: Float, room: Float, shift: Float): Boolean {
+        val tile = key / 12
+        if (otherStamp[tile] != frame) return false
+        var o = otherFirst[tile]
+        while (o >= 0) {
+            if (otherKey[o] == key && abs(otherPos[o] + shift - p) < otherHalf[o] + room) return true
+            o = otherNext[o]
+        }
+        return false
+    }
+
+    /** Chains every mover by where it's noted in [seen] now, unless that's been done since the last moves. */
+    private fun chainNow() {
+        if (chainedAt == frame) return
+        chainedAt = frame
+        unchain(movers.size)
+        for (k in 0 until movers.size) if (seen.keyOf[k] >= 0) chain(k)
+    }
+
+    /** The nearest mover in chain [key] further on than [p], from the chains as [chainNow] has them, or -1. */
+    private fun moverIn(key: Int, p: Float): Int {
+        val keyOf = seen.keyOf
+        val pos = seen.pos
+        var o = last(key)
+        while (o >= 0 && (keyOf[o] != key || pos[o] <= p)) o = back[o]
+        return o
+    }
+
+    /** The speed of the one [laneRoom] last found ahead, in tiles a second. */
+    var roomV = 0f
+        private set
+    /** Its owner number if it's a tram, bus or service vehicle, or -1. */
+    var roomOwner = -1
+        private set
+
+    /**
+     * How far a tram, bus or service vehicle [half] tiles half-length can go
+     * before it reaches the back of the one ahead in its lane, as all were
+     * after the last update: [p] on in chain [key], past halfway round a turn
+     * chain [exit], then chain [nextKey] on the next tile or -1. Cars and
+     * trucks too if [cars], and the other trams, buses and service vehicles,
+     * leaving out its own [owner]. [roomV] is that one's speed.
+     */
+    fun laneRoom(key: Int, exit: Int, p: Float, half: Float, nextKey: Int, owner: Int, cars: Boolean = true): Float {
+        var best = Float.MAX_VALUE
+        var v = 0f
+        var who = -1
+        val a = transitUsers
+        if (a != null) {
+            val r = a.room(key, exit, p, half, nextKey, owner)
+            if (r < best) {
+                best = r
+                v = a.roomV
+                who = a.roomOwner
+            }
+        }
+        val b = serviceUsers
+        if (b != null) {
+            val r = b.room(key, exit, p, half, nextKey, owner)
+            if (r < best) {
+                best = r
+                v = b.roomV
+                who = b.roomOwner
+            }
+        }
+        if (cars && movers.isNotEmpty()) {
+            chainNow()
+            var o = moverIn(key, p)
+            if (o < 0 && exit != key) o = moverIn(exit, p)
+            var r = if (o >= 0) seen.pos[o] - seen.half[o] - p - half - FOLLOW_GAP else Float.MAX_VALUE
+            if (o < 0 && nextKey >= 0) {
+                o = last(nextKey)
+                if (o >= 0) r = 1f - p + seen.pos[o] - seen.half[o] - half - FOLLOW_GAP
+            }
+            if (o >= 0 && r < best) {
+                best = r
+                v = seen.vel[o]
+                who = -1
+            }
+        }
+        roomV = v
+        roomOwner = who
+        return best
+    }
+
+    /** Notes that a tram, bus or service vehicle is [on] crossing [tile], or coming onto it, going [way], or -1 if that's not known. */
+    fun markOther(tile: Int, way: Int, on: Boolean) {
+        if (transitAt[tile] != frame) {
+            transitAt[tile] = frame
+            transitWays[tile] = 0
+        }
+        if (way >= 0) transitWays[tile] = transitWays[tile] or (1 shl (way + if (on) 0 else 4))
+    }
+
+    /**
+     * Whether someone who came onto crossing [tile] across the way of one
+     * coming onto it going [way] was on it at the start of the last update,
+     * or a tram, bus or service vehicle with its lights on was on it or, if
+     * not [onlyOn], coming onto it.
+     */
+    fun crossBusy(tile: Int, way: Int, onlyOn: Boolean = false): Boolean {
+        if (boxStamp.size <= tile) return false
+        val across = (1 shl ((way + 1) % 4)) or (1 shl ((way + 3) % 4))
+        if (boxStamp[tile] == frame && boxWays[tile] and across != 0) return true
+        if (transitAt[tile] != frame) return false
+        val ways = transitWays[tile]
+        return (ways or if (onlyOn) 0 else ways ushr 4) and across != 0
+    }
+
+    /**
+     * Has the cars and trucks in chain [key] from a little behind [p] to
+     * [reach] tiles on, or in chain [exit] round a turn, and in chain
+     * [nextKey] on the next tile, pull over to the curb and slow at [time],
+     * for a service vehicle with its lights on coming through.
+     */
+    fun yieldTo(key: Int, exit: Int, p: Float, reach: Float, nextKey: Int, time: Double) {
+        if (movers.isEmpty()) return
+        chainNow()
+        yieldIn(key, p - YIELD_BEHIND, p + reach, time)
+        if (exit != key) yieldIn(exit, p - YIELD_BEHIND, p + reach, time)
+        if (nextKey >= 0 && p + reach > 1f) yieldIn(nextKey, -1f, p + reach - 1f, time)
+    }
+
+    private fun yieldIn(key: Int, from: Float, to: Float, time: Double) {
+        val keyOf = seen.keyOf
+        val pos = seen.pos
+        var o = head[slot(key)]
+        while (o >= 0) {
+            if (o < movers.size && keyOf[o] == key && pos[o] > from && pos[o] < to) {
+                val m = movers[o]
+                if (m.vehicle) m.yieldAt = time
+            }
+            o = link[o]
         }
     }
 
@@ -851,6 +1069,33 @@ internal class TripMovers {
      * halfway round a turn, that's the one ahead in the lane it turns into.
      */
     private fun ahead(k: Int, m: Mover): Float {
+        var most = chainAhead(k, m)
+        leadV = if (leader >= 0) seen.vel[leader] else 0f
+        val key = seen.keyOf[k]
+        if (key < 0 || otherCount == 0) return most
+        // A tram, bus or service vehicle ahead in its lane, as they were when this update started.
+        val p = seen.pos[k]
+        var o = otherIn(key, p)
+        var r = if (o >= 0) m.dist - p + otherPos[o] - otherHalf[o] - m.half - FOLLOW_GAP else Float.MAX_VALUE
+        val exit = m.exitKey
+        if (o < 0 && exit >= 0 && key != exit) {
+            val q = 1f - (m.edge - m.dist)
+            o = otherIn(exit, q)
+            if (o >= 0) r = m.dist - q + otherPos[o] - otherHalf[o] - m.half - FOLLOW_GAP
+        }
+        if (o < 0 && m.nextKey >= 0) {
+            o = otherIn(m.nextKey, -Float.MAX_VALUE)
+            if (o >= 0) r = m.edge + otherPos[o] - otherHalf[o] - m.half - FOLLOW_GAP
+        }
+        if (o >= 0 && r < most) {
+            most = r
+            leadV = otherVel[o]
+        }
+        return most
+    }
+
+    /** [ahead] among the movers only, with [leader] the one found. */
+    private fun chainAhead(k: Int, m: Mover): Float {
         leader = -1
         val keyOf = seen.keyOf
         val key = keyOf[k]
@@ -877,8 +1122,9 @@ internal class TripMovers {
         return m.edge + pos[o] - seen.half[o] - m.half - FOLLOW_GAP
     }
 
-    /** The one [ahead] last found in the lane ahead, or -1. */
+    /** The one [ahead] last found in the lane ahead, or -1, and the speed of whoever's ahead, 0 for nobody. */
     private var leader = -1
+    private var leadV = 0f
 
     /** The least far on in chain [key], or -1 if nobody's in it. */
     private fun last(key: Int): Int {
@@ -938,7 +1184,10 @@ internal class TripMovers {
             m.cleared = false
             m.committed = false
         }
-        val speed = m.speed * pace
+        // Pulled over for a service vehicle with its lights on: slow, then back out once it's by.
+        val yielding = m.yieldAt >= 0.0 && time >= m.yieldAt && time - m.yieldAt < YIELD_HOLD
+        m.pull = if (yielding) min(1f, m.pull + dt * PULL_RATE) else max(0f, m.pull - dt * PULL_RATE)
+        val speed = (if (yielding) min(m.speed, YIELD_TILES) else m.speed) * pace
         val next = m.next
         val edge = m.edge
         val most = if (m.rides) ahead(k, m) else Float.MAX_VALUE
@@ -948,7 +1197,7 @@ internal class TripMovers {
             v = m.v
             v = if (v < speed) min(speed, v + ACCEL * dt) else max(speed, v - DECEL * dt)
             var room = most - m.dist
-            if (leader >= 0) room += seen.vel[leader] * seen.vel[leader] / (2 * DECEL)
+            room += leadV * leadV / (2 * DECEL)
             if (next >= 0) room = min(room, stopBy(m, map, j, next, time) - m.dist)
             if (room < Float.MAX_VALUE / 2) v = min(v, stopping(room, dt))
         }
@@ -1146,7 +1395,7 @@ internal class TripMovers {
             }
             // Not on top of one already there, at the back of a queue say: another trip instead.
             // Nor into a queue ahead of it that's backed up, so a jam fills no faster than the lights clear it; an extra's own stretch was looked at before.
-            if (into.chainKey >= 0 && crowded(into) || into.rides && !jam && packed(into, time)) {
+            if (into.chainKey >= 0 && crowded(into, map) || into.rides && !jam && packed(into, time)) {
                 spare.add(into)
                 return@repeat
             }
@@ -1155,6 +1404,8 @@ internal class TripMovers {
             into.fadeIn = if (partway) FILL_FADE else FADE
             into.v = if (mid) into.speed * pace else 0f
             into.shift = 0f
+            into.yieldAt = -1.0
+            into.pull = 0f
             into.leaving = false
             movers.add(into)
             if (jam) jams++
@@ -1203,14 +1454,22 @@ internal class TripMovers {
     }
 
     /** Whether one of [movers] is where [m] would be in its lane, from the chains as they are after this frame's moves. */
-    private fun crowded(m: Mover): Boolean {
-        if (chainedAt != frame) {
-            chainedAt = frame
-            unchain(movers.size)
-            for (k in 0 until movers.size) if (seen.keyOf[k] >= 0) chain(k)
-        }
+    private fun crowded(m: Mover, map: CityMap): Boolean {
+        chainNow()
         val p = m.chainPos
         val key = m.chainKey
+        // A tram, bus or service vehicle there, or reaching onto its tile from the one before or after.
+        if (otherCount > 0) {
+            val room = m.half + FOLLOW_GAP
+            if (otherNear(key, p, room, 0f)) return true
+            if (m.nextKey >= 0 && otherNear(m.nextKey, p, room, m.edge - m.dist + p)) return true
+            val j = m.at
+            if (j > 0 && !m.tileUnder[j - 1]) {
+                val prev = m.route[j - 1]
+                val came = key(m, prev, if (j > 1) way(m.route[j - 2], prev) else way(prev, m.tile), map)
+                if (otherNear(came, p, room, -1f)) return true
+            }
+        }
         val keyOf = seen.keyOf
         var o = head[slot(key)]
         while (o >= 0) {
@@ -1507,8 +1766,15 @@ internal class TripMovers {
             val a = m.along[s]
             val span = m.along[s + 1] - a
             val u = if (span > 0f) ((at - a) / span).coerceIn(0f, 1f) else 0f
-            val cx = m.xs[s] + (m.xs[s + 1] - m.xs[s]) * u
-            val cy = m.ys[s] + (m.ys[s + 1] - m.ys[s]) * u
+            var cx = m.xs[s] + (m.xs[s + 1] - m.xs[s]) * u
+            var cy = m.ys[s] + (m.ys[s + 1] - m.ys[s]) * u
+            if (m.pull > 0f) {
+                // Over toward the curb, on its right.
+                val h = m.heading[s] * PI.toFloat() / 180f
+                val off = ease(m.pull) * PULL_SIDE
+                cx -= sin(h) * off
+                cy += cos(h) * off
+            }
             if (cx < topLeft.x - 1 || cx > bottomRight.x + 1 || cy < topLeft.y - 1 || cy > bottomRight.y + 1) continue
             if (behind(cx, cy)) continue
             val spot = camera.tileToScreen(cx, cy, size)
@@ -1685,6 +1951,19 @@ private const val BRAKE = 0.15f
 /** The share of its speed below which one counts as stopped, and the longest it stays stopped before leaving the map, in seconds. */
 private const val STUCK = 0.5f
 private const val STILL_MOST = 25f
+
+/**
+ * Pulling over for a service vehicle with its lights on: how long one stays
+ * over after it was last asked, in seconds, how fast it gets over and back,
+ * in shares a second, how far over it goes, in tiles, how fast it creeps on
+ * meanwhile, in tiles a second, and how far behind the service vehicle's
+ * middle one still pulls over, in tiles.
+ */
+private const val YIELD_HOLD = 1f
+private const val PULL_RATE = 1.5f
+private const val PULL_SIDE = 0.1f
+private const val YIELD_TILES = 0.08f
+private const val YIELD_BEHIND = 0.5f
 
 /** Real seconds to fade in on setting off from the curb, and out on giving up. */
 private const val FADE = 0.5f
