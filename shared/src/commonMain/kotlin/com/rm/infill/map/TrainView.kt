@@ -17,27 +17,30 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Trains along the lines they ran last month: out along the track, a stop at
- * the far end, and back again. A busier line has more trains, up to [most].
- * Adds the level crossings a train is on to [crossings], so the road traffic
- * can wait. At night their lamps go into [night].
+ * Trains along the lines they ran last month, as [fleet] has them: out along
+ * the track, a stop at the far end, and back again. Adds the level crossings
+ * a train is on to [crossings], so the road traffic can wait. At night their
+ * lamps go into [night].
  */
-internal fun DrawScope.drawTrains(routes: List<TrainRoute>, map: CityMap, camera: Camera, time: Double, most: Int, smoke: Boolean, crossings: Tiles, steam: Boolean = true, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
+internal fun DrawScope.drawTrains(fleet: TrainFleet, map: CityMap, camera: Camera, smoke: Boolean, crossings: Tiles, steam: Boolean = true, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null, time: Double = 0.0) {
     val t = camera.tilePx
-    if (most == 0 || routes.isEmpty() || t < MIN_TILE_PX) return
+    if (fleet.runs.isEmpty() || t < MIN_TILE_PX) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
     val at = trainHere
     val point = trainPoint
-    for (k in routes.indices) {
-        val route = routes[k]
-        val path = route.tiles
+    for (r in fleet.runs.indices) {
+        val run = fleet.runs[r]
+        val route = run.route as TrainRoute
+        val path = run.tiles
         if (path.size < 2) continue
+        val k = run.seed
         val length = (path.size - 1).toFloat()
-        val trains = trainsOn(route, most)
         val cars = if (route.passengers) PASSENGER_CARS else if (route.containers) CONTAINER_CARS else FREIGHT_CARS
-        for (n in 0 until trains) {
-            trainAt(route, k, n, trains, time, at)
+        for (n in 0 until run.count) {
+            if (!run.shown(n)) continue
+            val alpha = run.alpha[n]
+            fleet.place(run, n, at)
             val head = at.head
             val forward = at.forward
             for (c in 0 until cars + 2) {
@@ -60,11 +63,11 @@ internal fun DrawScope.drawTrains(routes: List<TrainRoute>, map: CityMap, camera
                 }
                 if (!behind(x, y)) {
                     val spot = camera.tileToScreen(x, y, size)
-                    car(spot, t, heading, kind, k + c)
+                    car(spot, t, heading, kind, k + c, alpha)
                     // Its lamps face the way it's going, which is back along the track on the way home.
-                    night?.railCar(x, y, spot, t, if (forward) heading else heading + 180f, t * CAR_LENGTH, t * 0.36f, c == 0, c == cars + 1, kind == Car.Coach, steam)
+                    if (alpha >= LAMPS_FROM) night?.railCar(x, y, spot, t, if (forward) heading else heading + 180f, t * CAR_LENGTH, t * 0.36f, c == 0, c == cars + 1, kind == Car.Coach, steam)
                 }
-                if (c == 0 && smoke && steam) puffs(camera.tileToScreen(x, y, size), t, time, k * 7 + n)
+                if (c == 0 && smoke && steam && alpha >= LAMPS_FROM) puffs(camera.tileToScreen(x, y, size), t, time, k * 7 + n)
             }
         }
     }
@@ -90,12 +93,70 @@ internal class TrainAt {
     }
 }
 
-/** Train [n] of [trains] on route [k] at [time]: out along the track, a stop at the far end, back, and a stop. Written to [out]. */
-internal fun trainAt(route: TrainRoute, k: Int, n: Int, trains: Int, time: Double, out: TrainAt) {
-    val length = (route.tiles.size - 1).toFloat()
-    val leg = length / SPEED
-    val period = 2 * (leg + STOP)
-    val phase = (time + (k * 0.37f + n.toFloat() / trains) * period).mod(period.toDouble()).toFloat()
+/**
+ * The trains on each route: out along the track, a stop at the far end,
+ * back, and a stop. A busier line has more of them, up to the most asked.
+ * New ones start standing at the near end and those over the number finish
+ * their run there; a route that's changed carries each train over to the
+ * same tile, by its distance along the old one.
+ */
+internal class TrainFleet : Fleet<TrainRoute>() {
+    private val was = TrainAt()
+
+    /** Room for [trainSounds], kept between frames: the list it gives, the movers in it and its scratch. */
+    val sounds = ArrayList<TownSound.Mover>()
+    val soundPool = ArrayList<TownSound.Mover>()
+    val soundAt = TrainAt()
+    val soundPoint = FloatArray(3)
+
+    override fun tiles(route: TrainRoute) = route.tiles
+    override fun wanted(route: TrainRoute, most: Int) = if (route.tiles.size < 2) 0 else trainsOn(route, most)
+    override fun same(run: Run, route: TrainRoute) = run.route === route || run.tiles.contentEquals(route.tiles)
+    override fun period(run: Run): Double = trainPeriod(run.tiles.size)
+    override fun entry(run: Run): Double = (2 * trainLeg(run.tiles.size) + STOP) / period(run)
+    override fun exit(run: Run): Double = entry(run)
+    override fun start(run: Run, n: Int, count: Int, time: Double): Double {
+        val period = period(run)
+        return (time + (run.seed * 0.37f + n.toFloat() / count) * period).mod(period) / period
+    }
+
+    override fun carry(run: Run, i: Int, old: IntArray, oldPeriod: Double, phase: Double): Double {
+        if (old.size < 2 || run.tiles.size < 2) return Double.NaN
+        val into = phase * oldPeriod
+        trainAt(old.size, into, was)
+        val near = (was.head + 0.5f).toInt().coerceIn(0, old.size - 1)
+        val j = nearestOn(run.tiles, old[near], near.toFloat(), old.size)
+        if (j < 0) return Double.NaN
+        val length = (run.tiles.size - 1).toFloat()
+        val s = (j + was.head - near).coerceIn(0f, length)
+        val leg = trainLeg(run.tiles.size)
+        val oldLeg = trainLeg(old.size)
+        val far = s >= length - 0.5f
+        val home = s <= 0.5f
+        val t = when {
+            into < oldLeg -> leg * unease(s / length)
+            into < oldLeg + STOP && far -> leg + (into - oldLeg)
+            into < oldLeg + STOP -> leg * unease(s / length)
+            into < 2 * oldLeg + STOP -> leg + STOP + leg * unease(1f - s / length)
+            home -> 2 * leg + STOP + (into - 2 * oldLeg - STOP)
+            else -> leg + STOP + leg * unease(1f - s / length)
+        }
+        return t / period(run)
+    }
+
+    /** Where train [n] of [run] is now, into [out]. */
+    fun place(run: Run, n: Int, out: TrainAt) = trainAt(run.tiles.size, run.phase[n] * period(run), out)
+}
+
+/** Seconds a train takes along a route of [tiles] tiles one way, and for the whole round. */
+private fun trainLeg(tiles: Int) = (tiles - 1) / SPEED.toDouble()
+private fun trainPeriod(tiles: Int) = 2 * (trainLeg(tiles) + STOP)
+
+/** A train [into] seconds round a route of [tiles] tiles: out along the track, a stop at the far end, back, and a stop. Written to [out]. */
+internal fun trainAt(tiles: Int, into: Double, out: TrainAt) {
+    val length = (tiles - 1).toFloat()
+    val leg = trainLeg(tiles).toFloat()
+    val phase = into.toFloat()
     // How fast the eased run is going, as a share of its fastest, halfway.
     fun pace(u: Float) = 4f * u * (1 - u)
     when {
@@ -106,22 +167,29 @@ internal fun trainAt(route: TrainRoute, k: Int, n: Int, trains: Int, time: Doubl
     }
 }
 
-/** Every train's engine as something the town's sound can place, out of sight in a tunnel or not. */
-internal fun trainSounds(routes: List<TrainRoute>, width: Int, time: Double, most: Int, kind: Float): List<TownSound.Mover> {
-    if (most == 0) return emptyList()
-    val out = ArrayList<TownSound.Mover>()
-    val at = TrainAt()
-    for ((k, route) in routes.withIndex()) {
-        if (route.tiles.size < 2) continue
-        val trains = trainsOn(route, most)
-        for (n in 0 until trains) {
-            trainAt(route, k, n, trains, time, at)
-            val (x, y, _) = pointOn(route.tiles, at.head, width)
-            val hidden = route.hidden[min(route.tiles.size - 1, (at.head + 0.5f).toInt())]
-            out += TownSound.Mover(
-                TownSound.KEY_MOVERS + k * 8 + n, Recipes.TRAIN, x, y, kind, 0.15f + 0.85f * at.speed,
-                loudness = if (hidden) 0.3f else 1f,
+/** Every train's engine in [fleet] as something the town's sound can place, out of sight in a tunnel or not. */
+internal fun trainSounds(fleet: TrainFleet, width: Int, most: Int, kind: Float): List<TownSound.Mover> {
+    val out = fleet.sounds
+    out.clear()
+    if (most == 0) return out
+    val at = fleet.soundAt
+    val point = fleet.soundPoint
+    for (run in fleet.runs) {
+        val route = run.route as TrainRoute
+        if (run.tiles.size < 2) continue
+        for (n in 0 until run.count) {
+            if (!run.shown(n)) continue
+            fleet.place(run, n, at)
+            pointOnInto(run.tiles, at.head, width, point)
+            val hidden = route.hidden[min(run.tiles.size - 1, (at.head + 0.5f).toInt())]
+            val pool = fleet.soundPool
+            if (out.size == pool.size) pool += TownSound.Mover(0, 0, 0f, 0f, 0f, 0f)
+            val mover = pool[out.size]
+            mover.set(
+                TownSound.KEY_MOVERS + run.seed * 8 + n, Recipes.TRAIN, point[0], point[1], kind, 0.15f + 0.85f * at.speed,
+                (if (hidden) 0.3f else 1f) * run.alpha[n],
             )
+            out += mover
         }
     }
     return out
@@ -133,19 +201,11 @@ private val FREIGHT = listOf(Car.Boxcar, Car.Hopper, Car.Flatcar, Car.Boxcar)
 
 /**
  * Where [s] tiles along [path] is, as a point on the map in tiles, and which
- * way the track runs there, in degrees clockwise from east. Each tile is
- * crossed from the middle of the edge it's entered by to the middle of the
- * one it's left by: straight through, or round a quarter circle where the
- * track bends, as it's drawn.
+ * way the track runs there, in degrees clockwise from east, written to [out]
+ * as x, y and heading. Each tile is crossed from the middle of the edge it's
+ * entered by to the middle of the one it's left by: straight through, or
+ * round a quarter circle where the track bends, as it's drawn.
  */
-internal fun pointOn(path: IntArray, s: Float, width: Int): Triple<Float, Float, Float> {
-    val n = path.size
-    val i = (s + 0.5f).toInt().coerceIn(0, n - 1)
-    val u = (s - (i - 0.5f)).coerceIn(0f, 1f)
-    return pointThrough(if (i > 0) path[i - 1] else -1, path[i], if (i < n - 1) path[i + 1] else -1, u, width)
-}
-
-/** As [pointOn], written to [out] as x, y and heading in degrees, without allocating. */
 internal fun pointOnInto(path: IntArray, s: Float, width: Int, out: FloatArray) {
     val n = path.size
     val i = (s + 0.5f).toInt().coerceIn(0, n - 1)
@@ -213,27 +273,27 @@ private fun degrees(radians: Float) = radians * 180f / PI.toFloat()
 /** Slow away and slow in, quicker in between. */
 internal fun ease(u: Float): Float = u * u * (3 - 2 * u)
 
-private fun DrawScope.car(at: Offset, t: Float, heading: Float, kind: Car, seed: Int) {
+private fun DrawScope.car(at: Offset, t: Float, heading: Float, kind: Car, seed: Int, alpha: Float) {
     val long = t * CAR_LENGTH
     val wide = t * 0.36f
     // Drawn lying east to west, then turned the way the track runs.
     rotate(heading, at) {
         fun part(lengthShare: Float, widthShare: Float, colour: Color) {
             val size = Size(long * lengthShare, wide * widthShare)
-            drawRect(colour, Offset(at.x - size.width / 2, at.y - size.height / 2), size)
+            drawRect(colour, Offset(at.x - size.width / 2, at.y - size.height / 2), size, alpha)
         }
         when (kind) {
             Car.Engine -> {
                 part(1f, 1f, ENGINE)
                 // The boiler down the middle, and the chimney.
                 part(0.7f, 0.5f, BOILER)
-                drawCircle(Color.Black, t * 0.07f, at)
+                drawCircle(Color.Black, t * 0.07f, at, alpha)
             }
             Car.Diesel -> {
                 // A hood unit: the long body, the cab at the front end, the radiator grilles on the roof.
                 part(1f, 1f, DIESEL)
                 part(0.9f, 0.55f, DIESEL_ROOF)
-                drawRect(DIESEL_CAB, Offset(at.x + long * 0.25f, at.y - wide * 0.4f), Size(long * 0.2f, wide * 0.8f))
+                drawRect(DIESEL_CAB, Offset(at.x + long * 0.25f, at.y - wide * 0.4f), Size(long * 0.2f, wide * 0.8f), alpha)
             }
             Car.Tender -> {
                 part(1f, 1f, ENGINE)
@@ -273,6 +333,9 @@ internal fun DrawScope.puffs(at: Offset, t: Float, time: Double, seed: Int) {
         drawCircle(SMOKE, t * (0.08f + age * 0.18f), Offset(at.x + age * t * 0.3f, at.y - t * 0.2f - age * t * 0.9f), alpha = 0.55f * (1 - age))
     }
 }
+
+/** How far a train's faded in before its lamps and smoke show. */
+private const val LAMPS_FROM = 0.5f
 
 /** Tiles a second on the way, and seconds stopped at each end. */
 private const val SPEED = 2.2f

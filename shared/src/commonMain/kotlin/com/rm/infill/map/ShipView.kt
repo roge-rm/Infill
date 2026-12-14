@@ -9,18 +9,21 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import com.rm.infill.sim.Bridge
 import com.rm.infill.sim.CityMap
 import com.rm.infill.sim.ShipRoute
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
- * Ships on the way in to the ports they came to last month: in from the edge
- * of the map, tied up a while at the quay, and out again. A busier port has
- * more of them, up to [most]. At night their lights go into [night]. The
- * tiles of bridges open for them go into [raised].
+ * Ships on the way in to the ports they came to last month, as [fleet] has
+ * them: in from past the edge of the map, tied up a while at the quay, and
+ * out again over the edge. At night their lights go into [night]. The tiles
+ * of bridges open for them go into [raised].
  */
-internal fun DrawScope.drawShips(routes: List<ShipRoute>, map: CityMap, camera: Camera, time: Double, most: Int, smoke: Boolean, raised: Tiles, night: NightLights? = null) {
+internal fun DrawScope.drawShips(fleet: ShipFleet, map: CityMap, camera: Camera, time: Double, smoke: Boolean, raised: Tiles, night: NightLights? = null) {
     val t = camera.tilePx
-    if (most == 0 || routes.isEmpty() || t < MIN_SHIP_PX) return
+    if (fleet.runs.isEmpty() || t < MIN_SHIP_PX) return
     // Where each ship is, worked out first so the bridges they pass can open before they're drawn.
     val room = shipRoom
     room.count = 0
@@ -28,54 +31,48 @@ internal fun DrawScope.drawShips(routes: List<ShipRoute>, map: CityMap, camera: 
     open.clear()
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
-    for (k in routes.indices) {
-        val route = routes[k]
-        val path = route.tiles
+    val at = room.at
+    for (r in fleet.runs.indices) {
+        val run = fleet.runs[r]
+        val route = run.route as ShipRoute
+        val path = run.tiles
         if (path.size < 2) continue
         val length = (path.size - 1).toFloat()
-        val ships = min(most, route.ships)
-        val leg = length / SHIP_SPEED
-        val period = 2 * leg + BERTHED + AWAY
-        for (n in 0 until ships) {
-            val phase = (time + (k * 0.61f + n.toFloat() / ships) * period).mod(period.toDouble()).toFloat()
-            // In, tied up, out, then gone a while.
-            val at: Float
-            val forward: Boolean
-            when {
-                phase < leg -> {
-                    at = length * ease(phase / leg)
-                    forward = true
-                }
-                phase < leg + BERTHED -> {
-                    at = length
-                    forward = true
-                }
-                phase < 2 * leg + BERTHED -> {
-                    at = length * (1 - ease((phase - leg - BERTHED) / leg))
-                    forward = false
-                }
-                else -> continue
-            }
-            // Tied up a little short of the berth, so a second ship waits behind the first.
-            val s = (at - n * SHIP_GAP * (if (at >= length) 1 else 0)).coerceIn(0f, length)
+        for (n in 0 until run.count) {
+            if (!run.shown(n)) continue
+            fleet.place(run, n, at)
+            // Past the edge of the map it's faded out.
+            val alpha = run.alpha[n] * ((at.head + OFF) / OFF).coerceIn(0f, 1f)
+            if (alpha <= 0f) continue
+            val forward = at.forward
+            // Tied up a little short of the berth, so a second ship waits behind the first, slowing to a stop there.
+            val s = min(at.head, (length - n * SHIP_GAP).coerceAtLeast(0f))
             // A lifting or swing bridge opens while a ship's near it.
-            for (k in maxOf(0, (s - OPEN_REACH).toInt())..minOf(path.size - 1, (s + OPEN_REACH).toInt() + 1)) {
+            if (s > -OPEN_REACH) for (k in maxOf(0, (s - OPEN_REACH).toInt())..minOf(path.size - 1, (s + OPEN_REACH).toInt() + 1)) {
                 val i = path[k]
                 if (map.bridged(i) && map.clearance(i) == Bridge.OPENS) open.add(i)
             }
-            pointOnInto(path, s, map.width, shipPoint)
+            if (s >= 0f) {
+                pointOnInto(path, s, map.width, shipPoint)
+            } else {
+                // Off the end of its way, on out the way it came in.
+                pointOnInto(path, 0f, map.width, shipPoint)
+                val h = shipPoint[2] * (PI.toFloat() / 180f)
+                shipPoint[0] += cos(h) * s
+                shipPoint[1] += sin(h) * s
+            }
             val x = shipPoint[0]
             val y = shipPoint[1]
             val heading = shipPoint[2]
             if (x < topLeft.x - 2 || y < topLeft.y - 2 || x > bottomRight.x + 2 || y > bottomRight.y + 2) continue
             val point = camera.tileToScreen(x, y, size)
-            val berthed = at >= length
+            val berthed = at.head >= length
             // Coming alongside, a ship swings round to lie along the quay.
             val way = if (forward) heading else heading + 180f
             val quay = alongQuay(map, path.last()).let { q -> if (kotlin.math.abs(turn(way, q)) > 90f) q + 180f else q }
             val near = ((s - (length - SWING)) / SWING).coerceIn(0f, 1f)
             val facing = way + turn(way, quay) * near
-            room.next().set(x, y, point, facing, route.kind, k + n, !berthed, smoke && route.kind != ShipRoute.CONTAINER && route.kind != ShipRoute.LINER)
+            room.next().set(x, y, point, facing, route.kind, run.seed + n, !berthed && s >= at.head, smoke && route.kind != ShipRoute.CONTAINER && route.kind != ShipRoute.LINER, alpha)
         }
     }
     // The whole of each bridge that's opening, from bank to bank.
@@ -85,11 +82,78 @@ internal fun DrawScope.drawShips(routes: List<ShipRoute>, map: CityMap, camera: 
     drawOpenBridges(spans, map, camera, room)
     for (q in 0 until room.count) {
         val p = room.placed[q]
-        ship(p.at, t, p.facing, p.kind, p.seed, wake = p.wake)
-        if (p.smoke) puffs(p.at, t, time, p.seed)
-        night?.boat(p.x, p.y, p.at, t, p.facing, t * LENGTHS[p.kind])
+        ship(p.at, t, p.facing, p.kind, p.seed, wake = p.wake, alpha = p.alpha)
+        if (p.smoke && p.alpha >= 0.5f) puffs(p.at, t, time, p.seed)
+        if (p.alpha >= 0.5f) night?.boat(p.x, p.y, p.at, t, p.facing, t * LENGTHS[p.kind])
     }
     for (o in 0 until spans.size) raised.add(spans[o])
+}
+
+/**
+ * The ships at each port: in from [OFF] tiles past the start of their way,
+ * at the edge of the map, tied up, out again, then away a while. As many as
+ * came last month, up to the most asked. New ones start out past the edge
+ * and those over the number finish their run there.
+ */
+internal class ShipFleet : Fleet<ShipRoute>() {
+    private val was = TrainAt()
+
+    override fun tiles(route: ShipRoute) = route.tiles
+    override fun wanted(route: ShipRoute, most: Int) = if (route.tiles.size < 2) 0 else min(most, route.ships)
+    override fun same(run: Run, route: ShipRoute) = run.route === route || (run.route as ShipRoute).kind == route.kind && run.tiles.contentEquals(route.tiles)
+    override fun period(run: Run): Double = 2 * shipLeg(run.tiles.size) + BERTHED + AWAY
+    override fun entry(run: Run): Double = 0.0
+    override fun exit(run: Run): Double = (2 * shipLeg(run.tiles.size) + BERTHED) / period(run)
+    override fun start(run: Run, n: Int, count: Int, time: Double): Double {
+        val period = period(run)
+        return (time + (run.seed * 0.61f + n.toFloat() / count) * period).mod(period) / period
+    }
+
+    override fun carry(run: Run, i: Int, old: IntArray, oldPeriod: Double, phase: Double): Double {
+        if (old.size < 2 || run.tiles.size < 2) return Double.NaN
+        val into = phase * oldPeriod
+        shipAt(old.size, into, was)
+        val oldLeg = shipLeg(old.size)
+        val leg = shipLeg(run.tiles.size)
+        val length = (run.tiles.size - 1).toFloat()
+        // Off the map, or tied up: as far into that.
+        val t = when {
+            into >= 2 * oldLeg + BERTHED -> 2 * leg + BERTHED + (into - 2 * oldLeg - BERTHED)
+            was.head < 0f && into < oldLeg -> leg * unease((was.head + OFF) / (length + OFF))
+            was.head < 0f -> leg + BERTHED + leg * unease(1f - (was.head + OFF) / (length + OFF))
+            into >= oldLeg && into < oldLeg + BERTHED -> {
+                if (old.last() != run.tiles.last()) return Double.NaN
+                leg + (into - oldLeg)
+            }
+            else -> {
+                val near = (was.head + 0.5f).toInt().coerceIn(0, old.size - 1)
+                val j = nearestOn(run.tiles, old[near], near.toFloat(), old.size)
+                if (j < 0) return Double.NaN
+                val u = ((j + was.head - near + OFF) / (length + OFF)).coerceIn(0f, 1f)
+                if (into < oldLeg) leg * unease(u) else leg + BERTHED + leg * unease(1f - u)
+            }
+        }
+        return t / period(run)
+    }
+
+    /** Where ship [n] of [run] is now, into [out]: tiles along its way, less than 0 off the map, and whether it's coming in. */
+    fun place(run: Run, n: Int, out: TrainAt) = shipAt(run.tiles.size, run.phase[n] * period(run), out)
+}
+
+/** Seconds a ship takes from past the edge to the berth on a way of [tiles] tiles. */
+private fun shipLeg(tiles: Int) = (tiles - 1 + OFF) / SHIP_SPEED.toDouble()
+
+/** A ship [into] seconds round a way of [tiles] tiles: in, tied up, out, then away a while. Written to [out]. */
+private fun shipAt(tiles: Int, into: Double, out: TrainAt) {
+    val length = (tiles - 1).toFloat()
+    val leg = shipLeg(tiles).toFloat()
+    val phase = into.toFloat()
+    when {
+        phase < leg -> out.set(-OFF + (length + OFF) * ease(phase / leg), true, 1f)
+        phase < leg + BERTHED -> out.set(length, true, 0f)
+        phase < 2 * leg + BERTHED -> out.set(-OFF + (length + OFF) * (1 - ease((phase - leg - BERTHED) / leg)), false, 1f)
+        else -> out.set(-OFF, false, 0f)
+    }
 }
 
 /** Room for [drawShips], kept between frames: the ships placed this frame, a point, and bridge tiles. */
@@ -101,6 +165,9 @@ private class ShipRoom {
     val spans = Tiles()
     val done = Tiles()
     val span = Tiles()
+    val at = TrainAt()
+    val hull = Path()
+    val trail = Path()
 
     /** The next ship to place, reusing one from an earlier frame if there is one. */
     fun next(): Placed {
@@ -122,8 +189,9 @@ private class Placed {
     var seed = 0
     var wake = false
     var smoke = false
+    var alpha = 1f
 
-    fun set(x: Float, y: Float, at: Offset, facing: Float, kind: Int, seed: Int, wake: Boolean, smoke: Boolean) {
+    fun set(x: Float, y: Float, at: Offset, facing: Float, kind: Int, seed: Int, wake: Boolean, smoke: Boolean, alpha: Float) {
         this.x = x
         this.y = y
         this.at = at
@@ -132,6 +200,7 @@ private class Placed {
         this.seed = seed
         this.wake = wake
         this.smoke = smoke
+        this.alpha = alpha
     }
 }
 
@@ -218,57 +287,57 @@ private fun alongQuay(map: CityMap, berth: Int): Float {
     return if (land(1, 0) || land(-1, 0)) 90f else 0f
 }
 
-private fun DrawScope.ship(at: Offset, t: Float, heading: Float, kind: Int, seed: Int, wake: Boolean) {
+private fun DrawScope.ship(at: Offset, t: Float, heading: Float, kind: Int, seed: Int, wake: Boolean, alpha: Float) {
     val long = t * LENGTHS[kind]
     val wide = t * WIDTHS[kind]
     // Drawn bow to the east, then turned the way it's going.
     rotate(heading, at) {
         val stern = at.x - long / 2
         val bow = at.x + long / 2
-        val hull = Path().apply {
-            moveTo(stern, at.y - wide / 2)
-            lineTo(bow - wide * 0.7f, at.y - wide / 2)
-            lineTo(bow, at.y)
-            lineTo(bow - wide * 0.7f, at.y + wide / 2)
-            lineTo(stern, at.y + wide / 2)
-            close()
-        }
+        val hull = shipRoom.hull
+        hull.reset()
+        hull.moveTo(stern, at.y - wide / 2)
+        hull.lineTo(bow - wide * 0.7f, at.y - wide / 2)
+        hull.lineTo(bow, at.y)
+        hull.lineTo(bow - wide * 0.7f, at.y + wide / 2)
+        hull.lineTo(stern, at.y + wide / 2)
+        hull.close()
         // A wake behind, then the hull.
         if (wake) {
-            val trail = Path().apply {
-                moveTo(stern, at.y - wide * 0.3f)
-                lineTo(stern - long * 0.5f, at.y - wide * 0.55f)
-                lineTo(stern - long * 0.5f, at.y + wide * 0.55f)
-                lineTo(stern, at.y + wide * 0.3f)
-                close()
-            }
-            drawPath(trail, WAKE, alpha = 0.18f)
+            val trail = shipRoom.trail
+            trail.reset()
+            trail.moveTo(stern, at.y - wide * 0.3f)
+            trail.lineTo(stern - long * 0.5f, at.y - wide * 0.55f)
+            trail.lineTo(stern - long * 0.5f, at.y + wide * 0.55f)
+            trail.lineTo(stern, at.y + wide * 0.3f)
+            trail.close()
+            drawPath(trail, WAKE, alpha = 0.18f * alpha)
         }
-        drawPath(hull, HULLS[kind])
+        drawPath(hull, HULLS[kind], alpha = alpha)
         fun block(from: Float, to: Float, share: Float, colour: Color) {
-            drawRect(colour, Offset(stern + long * from, at.y - wide * share / 2), Size(long * (to - from), wide * share))
+            drawRect(colour, Offset(stern + long * from, at.y - wide * share / 2), Size(long * (to - from), wide * share), alpha)
         }
         when (kind) {
             ShipRoute.STEAMER -> {
                 block(0.08f, 0.75f, 0.7f, DECK)
                 block(0.35f, 0.55f, 0.55f, CABIN)
-                drawCircle(FUNNEL, wide * 0.18f, Offset(stern + long * 0.45f, at.y))
+                drawCircle(FUNNEL, wide * 0.18f, Offset(stern + long * 0.45f, at.y), alpha)
             }
             ShipRoute.COLLIER -> {
                 block(0.08f, 0.8f, 0.7f, DECK)
                 for (h in 0 until 3) block(0.15f + h * 0.2f, 0.3f + h * 0.2f, 0.55f, COAL_HOLD)
                 block(0.05f, 0.15f, 0.6f, CABIN)
-                drawCircle(FUNNEL, wide * 0.16f, Offset(stern + long * 0.1f, at.y))
+                drawCircle(FUNNEL, wide * 0.16f, Offset(stern + long * 0.1f, at.y), alpha)
             }
             ShipRoute.TANKER -> {
                 block(0.06f, 0.8f, 0.7f, TANKER_DECK)
-                drawRect(PIPE, Offset(stern + long * 0.15f, at.y - wide * 0.04f), Size(long * 0.6f, wide * 0.08f))
+                drawRect(PIPE, Offset(stern + long * 0.15f, at.y - wide * 0.04f), Size(long * 0.6f, wide * 0.08f), alpha)
                 block(0.04f, 0.14f, 0.65f, CABIN)
             }
             ShipRoute.LINER -> {
                 block(0.08f, 0.8f, 0.75f, LINER_DECK)
                 block(0.2f, 0.7f, 0.5f, CABIN)
-                for (f in 0 until 2) drawCircle(LINER_FUNNEL, wide * 0.15f, Offset(stern + long * (0.38f + f * 0.16f), at.y))
+                for (f in 0 until 2) drawCircle(LINER_FUNNEL, wide * 0.15f, Offset(stern + long * (0.38f + f * 0.16f), at.y), alpha)
             }
             ShipRoute.CONTAINER -> {
                 // Rows of boxes, the bridge at the stern.
@@ -284,6 +353,9 @@ private fun DrawScope.ship(at: Offset, t: Float, heading: Float, kind: Int, seed
         }
     }
 }
+
+/** How far past the start of its way, at the edge of the map, a ship sails in from and out to, in tiles. */
+private const val OFF = 3f
 
 /** Tiles a second under way, seconds tied up and away, and how far behind a second ship waits. */
 private const val SHIP_SPEED = 1.1f

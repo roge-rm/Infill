@@ -19,11 +19,12 @@ import kotlin.math.min
  * went by last month. Each pavement has people going both ways, spaced down
  * the whole row or column of road and moving along it together, so someone
  * carries on from tile to tile; how busy a tile is decides who shows on it.
- * Nobody walks or cycles along a highway.
+ * Nobody walks or cycles along a highway. Drawn at [alpha] as they fade
+ * out for the trips.
  */
-internal fun DrawScope.drawPeople(city: City, map: CityMap, camera: Camera, year: Int, time: Double, behind: (Float, Float) -> Boolean = { _, _ -> false }) {
+internal fun DrawScope.drawPeople(city: City, map: CityMap, camera: Camera, year: Int, time: Double, behind: (Float, Float) -> Boolean = { _, _ -> false }, alpha: Float = 1f) {
     val t = camera.tilePx
-    if (t < MIN_PEOPLE_PX) return
+    if (t < MIN_PEOPLE_PX || alpha <= 0f) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
     val x0 = floor(topLeft.x).toInt().coerceAtLeast(0)
@@ -69,7 +70,7 @@ internal fun DrawScope.drawPeople(city: City, map: CityMap, camera: Camera, year
                 each(line, MOST_WALKERS, walking, if (way == 0) WALK_SPEED else -WALK_SPEED) { pos, seed ->
                     if (behind(if (row) pos else x + off, if (row) y + off else pos)) return@each
                     val at = camera.tileToScreen(if (row) pos else x + off, if (row) y + off else pos, size)
-                    walker(at, t, clothes[(seed ushr 4).mod(clothes.size)], HAIR[(seed ushr 9).mod(HAIR.size)])
+                    walker(at, t, clothes[(seed ushr 4).mod(clothes.size)], HAIR[(seed ushr 9).mod(HAIR.size)], alpha)
                 }
             }
             // Cycling: at the curb on the right, each way.
@@ -83,7 +84,7 @@ internal fun DrawScope.drawPeople(city: City, map: CityMap, camera: Camera, year
                 each(line, MOST_CYCLISTS, riding, if (forward) BIKE_SPEED else -BIKE_SPEED) { pos, seed ->
                     if (behind(if (row) pos else x + off, if (row) y + off else pos)) return@each
                     val at = camera.tileToScreen(if (row) pos else x + off, if (row) y + off else pos, size)
-                    cyclist(at, t, heading, clothes[(seed ushr 4).mod(clothes.size)])
+                    cyclist(at, t, heading, clothes[(seed ushr 4).mod(clothes.size)], alpha)
                 }
             }
         }
@@ -122,77 +123,125 @@ private fun DrawScope.cyclist(at: Offset, t: Float, heading: Float, clothes: Col
 }
 
 /**
- * The ferries, one on each crossing, going back and forth between the two
- * terminals with a wait at each end. At night their lights go into [night].
+ * The ferries on [fleet], one on each crossing, going back and forth between
+ * the two terminals with a wait at each end. At night their lights go into [night].
  */
-internal fun DrawScope.drawFerries(routes: List<IntArray>, map: CityMap, camera: Camera, time: Double, night: NightLights? = null) {
+internal fun DrawScope.drawFerries(fleet: FerryFleet, map: CityMap, camera: Camera, night: NightLights? = null) {
     val t = camera.tilePx
     if (t < MIN_FERRY_PX) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
     val point = ferryPoint
-    for (k in routes.indices) {
-        val path = routes[k]
+    for (run in fleet.runs) {
+        val path = run.tiles
         val n = path.size
         if (n < 2) continue
-        val crossing = (n - 1) / FERRY_TILES
-        val period = 2 * (crossing + FERRY_DOCK)
-        // Where it is in its round: tied up, across, tied up at the other side, back.
-        val at = (time + k * 7.3f).mod(period.toDouble()).toFloat()
-        val out = at < crossing + FERRY_DOCK
-        val inRun = if (out) at - FERRY_DOCK else at - crossing - 2 * FERRY_DOCK
-        val s = (inRun / crossing).coerceIn(0f, 1f) * (n - 1)
-        val pos = if (out) s else n - 1 - s
-        val i = floor(pos + 0.5f).toInt().coerceIn(0, n - 1)
-        val u = (pos + 0.5f - i).coerceIn(0f, 1f)
-        // Which way along the path it's going.
-        val dir = if (out) 1 else -1
-        val prev = (i - dir).let { if (it in 0 until n) path[it] else -1 }
-        val next = (i + dir).let { if (it in 0 until n) path[it] else -1 }
-        pointThroughInto(prev, path[i], next, if (out) u else 1f - u, map.width, 0f, point)
-        val cx = point[0]
-        val cy = point[1]
-        val heading = point[2]
-        if (cx < topLeft.x - 1 || cx > bottomRight.x + 1 || cy < topLeft.y - 1 || cy > bottomRight.y + 1) continue
-        val spot = camera.tileToScreen(cx, cy, size)
-        ferry(spot, t, heading, inRun in 0f..crossing)
-        night?.boat(cx, cy, spot, t, heading, t * 0.85f)
+        val crossing = ferryCrossing(n)
+        for (f in 0 until run.count) {
+            if (!run.shown(f)) continue
+            val alpha = run.alpha[f]
+            if (alpha <= 0f) continue
+            // Where it is in its round: tied up, across, tied up at the other side, back.
+            val at = (run.phase[f] * fleet.period(run)).toFloat()
+            val out = at < crossing + FERRY_DOCK
+            val inRun = if (out) at - FERRY_DOCK else at - crossing - 2 * FERRY_DOCK
+            val s = ease((inRun / crossing).coerceIn(0f, 1f)) * (n - 1)
+            val pos = if (out) s else n - 1 - s
+            val i = floor(pos + 0.5f).toInt().coerceIn(0, n - 1)
+            val u = (pos + 0.5f - i).coerceIn(0f, 1f)
+            // Which way along the path it's going.
+            val dir = if (out) 1 else -1
+            val prev = (i - dir).let { if (it in 0 until n) path[it] else -1 }
+            val next = (i + dir).let { if (it in 0 until n) path[it] else -1 }
+            pointThroughInto(prev, path[i], next, if (out) u else 1f - u, map.width, 0f, point)
+            val cx = point[0]
+            val cy = point[1]
+            val heading = point[2]
+            if (cx < topLeft.x - 1 || cx > bottomRight.x + 1 || cy < topLeft.y - 1 || cy > bottomRight.y + 1) continue
+            val spot = camera.tileToScreen(cx, cy, size)
+            ferry(spot, t, heading, inRun > 0f && inRun < crossing, alpha)
+            if (alpha >= 0.5f) night?.boat(cx, cy, spot, t, heading, t * 0.85f)
+        }
     }
 }
 
+/**
+ * The ferries, kept between frames: one on each crossing, its place in the
+ * round moved on each frame. A new crossing's ferry fades in tied up at the
+ * first terminal, and one whose crossing's gone fades where it is.
+ */
+internal class FerryFleet : Fleet<IntArray>() {
+    override fun tiles(route: IntArray) = route
+    override fun wanted(route: IntArray, most: Int) = if (route.size < 2) 0 else min(most, 1)
+    override fun same(run: Run, route: IntArray) = run.tiles.contentEquals(route)
+    override fun period(run: Run): Double = 2.0 * (ferryCrossing(run.tiles.size) + FERRY_DOCK)
+    override fun entry(run: Run): Double = 0.0
+    override fun exit(run: Run): Double = 0.0
+    override fun start(run: Run, n: Int, count: Int, time: Double): Double {
+        val period = period(run)
+        return (time + run.seed * 7.3f).mod(period) / period
+    }
+
+    override fun carry(run: Run, i: Int, old: IntArray, oldPeriod: Double, phase: Double): Double {
+        val size = run.tiles.size
+        if (old.size < 2 || size < 2) return Double.NaN
+        val into = (phase * oldPeriod).toFloat()
+        val oldCrossing = ferryCrossing(old.size)
+        val out = into < oldCrossing + FERRY_DOCK
+        val inRun = if (out) into - FERRY_DOCK else into - oldCrossing - 2 * FERRY_DOCK
+        val s = ease((inRun / oldCrossing).coerceIn(0f, 1f)) * (old.size - 1)
+        val pos = if (out) s else old.size - 1 - s
+        val near = (pos + 0.5f).toInt().coerceIn(0, old.size - 1)
+        val j = nearestOn(run.tiles, old[near], near.toFloat(), old.size)
+        if (j < 0) return Double.NaN
+        val along = ((j + pos - near) / (size - 1)).coerceIn(0f, 1f)
+        val u = if (out) along else 1f - along
+        val crossing = ferryCrossing(size)
+        val legStart = if (out) FERRY_DOCK else crossing + 2 * FERRY_DOCK
+        // Tied up at the same end: as long left there; otherwise as far across.
+        val t = if (inRun < 0f && u == 0f) legStart + inRun else legStart + crossing * unease(u)
+        return t / period(run)
+    }
+}
+
+/** Seconds a ferry takes across a crossing of [tiles] tiles. */
+private fun ferryCrossing(tiles: Int) = (tiles - 1) / FERRY_TILES
+
 /** Room for [drawFerries], kept between frames; drawn on the screen's thread only. */
 private val ferryPoint = FloatArray(3)
+private val ferryHull = Path()
+private val ferryTrail = Path()
 
 /** A ferry centred on [at], bow [heading] degrees clockwise from east: a white hull with a cabin, and a wake when [moving]. */
-private fun DrawScope.ferry(at: Offset, t: Float, heading: Float, moving: Boolean) {
+private fun DrawScope.ferry(at: Offset, t: Float, heading: Float, moving: Boolean, alpha: Float) {
     val long = t * 0.85f
     val wide = t * 0.34f
     rotate(heading, at) {
         val stern = at.x - long / 2
         val bow = at.x + long / 2
         if (moving) {
-            val trail = Path().apply {
-                moveTo(stern, at.y - wide * 0.3f)
-                lineTo(stern - long * 0.6f, at.y - wide * 0.6f)
-                lineTo(stern - long * 0.6f, at.y + wide * 0.6f)
-                lineTo(stern, at.y + wide * 0.3f)
-                close()
-            }
-            drawPath(trail, WAKE, alpha = 0.2f)
+            val trail = ferryTrail
+            trail.reset()
+            trail.moveTo(stern, at.y - wide * 0.3f)
+            trail.lineTo(stern - long * 0.6f, at.y - wide * 0.6f)
+            trail.lineTo(stern - long * 0.6f, at.y + wide * 0.6f)
+            trail.lineTo(stern, at.y + wide * 0.3f)
+            trail.close()
+            drawPath(trail, WAKE, alpha = 0.2f * alpha)
         }
-        val hull = Path().apply {
-            moveTo(stern, at.y - wide / 2)
-            lineTo(bow - wide * 0.5f, at.y - wide / 2)
-            lineTo(bow, at.y)
-            lineTo(bow - wide * 0.5f, at.y + wide / 2)
-            lineTo(stern, at.y + wide / 2)
-            close()
-        }
-        drawPath(hull, FERRY_HULL)
-        drawRect(FERRY_STRIPE, Offset(stern, at.y - wide / 2), Size(long * 0.85f, wide * 0.12f))
-        drawRect(FERRY_STRIPE, Offset(stern, at.y + wide * 0.38f), Size(long * 0.85f, wide * 0.12f))
-        drawRect(FERRY_CABIN, Offset(stern + long * 0.25f, at.y - wide * 0.3f), Size(long * 0.45f, wide * 0.6f))
-        drawCircle(FERRY_FUNNEL, wide * 0.14f, Offset(stern + long * 0.38f, at.y))
+        val hull = ferryHull
+        hull.reset()
+        hull.moveTo(stern, at.y - wide / 2)
+        hull.lineTo(bow - wide * 0.5f, at.y - wide / 2)
+        hull.lineTo(bow, at.y)
+        hull.lineTo(bow - wide * 0.5f, at.y + wide / 2)
+        hull.lineTo(stern, at.y + wide / 2)
+        hull.close()
+        drawPath(hull, FERRY_HULL, alpha = alpha)
+        drawRect(FERRY_STRIPE, Offset(stern, at.y - wide / 2), Size(long * 0.85f, wide * 0.12f), alpha)
+        drawRect(FERRY_STRIPE, Offset(stern, at.y + wide * 0.38f), Size(long * 0.85f, wide * 0.12f), alpha)
+        drawRect(FERRY_CABIN, Offset(stern + long * 0.25f, at.y - wide * 0.3f), Size(long * 0.45f, wide * 0.6f), alpha)
+        drawCircle(FERRY_FUNNEL, wide * 0.14f, Offset(stern + long * 0.38f, at.y), alpha)
     }
 }
 

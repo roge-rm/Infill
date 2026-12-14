@@ -33,6 +33,18 @@ internal fun signal(tile: Int, vertical: Boolean, time: Double): Int {
     }
 }
 
+/**
+ * How far the lights at [tile] have gone over to holding traffic going north
+ * or south if [vertical], else east or west, at [time]: 0 a while into green,
+ * rising to 1 over [fade] seconds from the end of green, and back down over
+ * [fade] seconds from the start of the next.
+ */
+internal fun signalHold(tile: Int, vertical: Boolean, time: Double, fade: Float): Float {
+    var p = (time + signalOffset(tile)).mod(SIGNAL_CYCLE.toDouble()).toFloat()
+    if (!vertical) p = (p + SIGNAL_CYCLE / 2).mod(SIGNAL_CYCLE)
+    return if (p < SIGNAL_GREEN) 1f - (p / fade).coerceIn(0f, 1f) else ((p - SIGNAL_GREEN) / fade).coerceIn(0f, 1f)
+}
+
 private fun signalOffset(tile: Int): Float {
     var h = tile * -1640531535
     h = (h xor (h ushr 15)) * 0x2c1b3c6d

@@ -24,12 +24,16 @@ import kotlin.math.min
  * They go slower the busier the road. They keep to the right, and fill both
  * lanes of a one-way road. [most] is how many there can be in a lane on one
  * tile. At the level [crossings] a train is on, the road is clear and
- * traffic waits either side, and at lights traffic waits on amber and red
- * with that way across clear. A road shut for works has nothing on it.
+ * traffic waits either side, and at lights traffic fades into a queue on
+ * amber and red with that way across clear. A road shut for works has
+ * nothing on it. Drawn at [alpha] as they fade out for the trips. Each row
+ * and column keeps its own place in [room], moved on at its speed while
+ * it's on screen, so a change of speed doesn't jump it.
  */
-internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, time: Double, most: Int, crossings: Tiles, room: LooperRoom, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
+internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, time: Double, most: Int, crossings: Tiles, room: LooperRoom, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null, alpha: Float = 1f) {
     val t = camera.tilePx
-    if (most == 0 || t < MIN_TILE_PX) return
+    val dt = room.step(time, map.width + map.height, map.size)
+    if (most == 0 || t < MIN_TILE_PX || alpha <= 0f) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
     val x0 = floor(topLeft.x).toInt().coerceAtLeast(0)
@@ -38,10 +42,10 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
     val y1 = ceil(bottomRight.y).toInt().coerceAtMost(map.height - 1)
     val cars = carShare(year)
     fun load(i: Int) = map.congestion[i].toInt() and 0xff
-    fun looper(cx: Float, cy: Float, angle: Float, car: Boolean, seed: Int) {
+    fun looper(cx: Float, cy: Float, angle: Float, car: Boolean, seed: Int, shown: Float = alpha) {
         val at = camera.tileToScreen(cx, cy, size)
-        vehicle(at, t, angle, car, seed)
-        night?.vehicle(cx, cy, at, t, angle, t * 0.28f, t * 0.13f, car)
+        vehicle(at, t, angle, car, seed, shown)
+        night?.vehicle(cx, cy, at, t, angle, t * 0.28f, t * 0.13f, car, shown)
     }
     fun road(x: Int, y: Int) = map.inside(x, y) && map.road[map.index(x, y)].toInt() != 0
     // Whether traffic passes between x, y and its neighbour toward [h] one way or the other: not across the middle of a boulevard.
@@ -53,10 +57,13 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
         val b = map.index(nx, ny)
         return map.drivable(a, b, h) || map.drivable(b, a, Heading.opposite(h))
     }
-    // Whether lights at crossing [i] are holding traffic going north or south if [vertical], else east or west.
-    fun held(i: Int, vertical: Boolean) = map.control[i] == Junction.LIGHTS && signal(i, vertical, time) != LIGHT_GREEN
-    // Each row's and column's speed, worked out once a frame, NaN until then.
-    val speeds = room.speeds(map.width + map.height)
+    // How far lights at crossing [i] have gone over to holding traffic going north or south if [vertical], else east or west.
+    fun held(i: Int, vertical: Boolean) = if (map.control[i] == Junction.LIGHTS) signalHold(i, vertical, time, QUEUE_FADE) else 0f
+    // Each row's and column's speed and how busy it is, worked out once a frame, NaN until then, and where its cars are.
+    val speeds = room.speeds
+    val busys = room.busys
+    val phases = room.phases
+    val bends = room.bends
     val point = room.point
     val ways = room.ways
     val exits = room.exits
@@ -70,8 +77,7 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
         // One direction of travel's lanes across tile x, y, for the stretch of tile from [lo] to [hi] along it.
         // Each lane's cars are spaced down the whole row or column and move along it together, so a car carries
         // on from tile to tile and through junctions; how busy a tile is decides which of them show on it.
-        fun stream(across: Boolean, way: Int, busy: Int, lo: Float, hi: Float, queue: Boolean, stem: Int = -1) {
-            val want = min(most.toFloat(), (busy + 16) / 96f)
+        fun stream(across: Boolean, way: Int, busy: Int, lo: Float, hi: Float, queue: Boolean, stem: Int = -1, shown: Float = 1f) {
             val gap = 1f / most
             for (lane in 0..1) {
                 val dir = when {
@@ -82,25 +88,37 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                 // The right-hand lane for each way, both lanes on a one-way road.
                 val side = if (way != 0) (if (lane == 0) NEAR else FAR) else if (dir == Heading.EAST.toInt() || dir == Heading.NORTH.toInt()) NEAR else FAR
                 val forward = dir == Heading.EAST.toInt() || dir == Heading.SOUTH.toInt()
-                // Waiting at a crossing just ahead: queued up to it.
+                // Waiting at a crossing just ahead: queued up to it, faded in as the lights change and out as they go green.
                 val ax = x + Heading.DX[dir]
                 val ay = y + Heading.DY[dir]
-                if (queue && map.inside(ax, ay) && (crossings.isNotEmpty() && map.index(ax, ay) in crossings || held(map.index(ax, ay), !across))) {
+                val queued = when {
+                    !queue || !map.inside(ax, ay) -> 0f
+                    crossings.isNotEmpty() && map.index(ax, ay) in crossings -> 1f
+                    else -> held(map.index(ax, ay), !across)
+                }
+                if (queued > 0f) {
                     for (k in 0 until min(most, 1 + busy / 96)) {
                         val seed = x * 7919 + y * 104729 + lane * 31 + k * 977
                         val u = if (forward) 0.8f - k * 0.3f else 0.2f + k * 0.3f
                         val cx = if (across) x + u else x + side
                         val cy = if (across) y + side else y + u
-                        if (!behind(cx, cy)) looper(cx, cy, DEGREES[dir], unit(seed * 5) < cars, seed)
+                        if (!behind(cx, cy)) looper(cx, cy, DEGREES[dir], unit(seed * 5) < cars, seed, alpha * queued)
                     }
-                    continue
+                    if (queued >= 1f) continue
                 }
+                val streamed = alpha * shown * (1f - queued)
                 val line = if (across) y * 2 + lane else LINES + x * 2 + lane
                 val key = if (across) y else map.height + x
-                if (speeds[key].isNaN()) speeds[key] = lineSpeed(map, across, if (across) y else x)
-                val speed = speeds[key]
-                // Where the lane's cars are now, wrapped so it stays exact however long the game runs.
-                val shift = ((if (forward) time * speed else -time * speed) + unit(line * 7) * gap).mod(gap * WRAP.toDouble()).toFloat()
+                if (speeds[key].isNaN()) {
+                    lineSpeed(map, across, if (across) y else x, room)
+                    speeds[key] = room.speed
+                    busys[key] = room.busy
+                    phases[key] = (phases[key] + dt * room.speed).mod(WRAP.toDouble())
+                }
+                // Who shows goes by how busy the whole row or column is, so nobody comes and goes at a tile's edge.
+                val want = min(most.toFloat(), (busys[key] + 16) / 96f)
+                // Where the lane's cars are now, from the row's own place, wrapped so it stays exact however long the game runs.
+                val shift = ((if (forward) phases[key] else -phases[key]) + unit(line * 7) * gap).mod(gap * WRAP.toDouble()).toFloat()
                 val start = (if (across) x else y) + lo
                 val end = (if (across) x else y) + hi
                 var j = ceil((start - shift) / gap).toInt()
@@ -128,12 +146,12 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                         if (inbound) pointThroughInto(stem, i, other, into, map.width, offset, point) else pointThroughInto(other, i, stem, into, map.width, offset, point)
                         val cx = point[0]
                         val cy = point[1]
-                        if (!behind(cx, cy)) looper(cx, cy, point[2], unit(seed * 5) < cars, seed)
+                        if (!behind(cx, cy)) looper(cx, cy, point[2], unit(seed * 5) < cars, seed, streamed)
                         continue
                     }
                     val cx = if (across) pos else x + side
                     val cy = if (across) y + side else pos
-                    if (!behind(cx, cy)) looper(cx, cy, DEGREES[dir], unit(seed * 5) < cars, seed)
+                    if (!behind(cx, cy)) looper(cx, cy, DEGREES[dir], unit(seed * 5) < cars, seed, streamed)
                 }
             }
         }
@@ -153,10 +171,12 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                 if (busy == 0) continue
                 val slots = min(most, 1 + busy / 96)
                 val speed = BASE_SPEED * (1f - min(0.75f, busy / 340f))
+                // The bend's own place, moved on at its speed, so a change of speed doesn't jump it.
+                bends[i] = (bends[i] + dt * speed).mod(1f)
                 for (lane in 0..1) for (k in 0 until slots) {
                     val seed = x * 7919 + y * 104729 + lane * 31 + k * 977
                     if (k == 0 && unit(seed) * 128f > busy + 16) continue
-                    val along = (time * speed + (k + unit(seed * 3) * 0.5f) / slots).mod(1.0).toFloat()
+                    val along = (bends[i] + (k + unit(seed * 3) * 0.5f) / slots).mod(1f)
                     if (lane == 0) pointThroughInto(a, i, b, along, map.width, LANE, point) else pointThroughInto(b, i, a, along, map.width, LANE, point)
                     val cx = point[0]
                     val cy = point[1]
@@ -175,10 +195,12 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                 if (busy == 0) continue
                 val slots = min(most, 1 + busy / 96)
                 val speed = BASE_SPEED * (1f - min(0.75f, busy / 340f))
+                // The bend's own place, moved on at its speed, so a change of speed doesn't jump it.
+                bends[i] = (bends[i] + dt * speed).mod(1f)
                 for (lane in 0..1) for (k in 0 until slots) {
                     val seed = x * 7919 + y * 104729 + lane * 31 + k * 977
                     if (k == 0 && unit(seed) * 128f > busy + 16) continue
-                    val along = (time * speed + (k + unit(seed * 3) * 0.5f) / slots).mod(1.0).toFloat()
+                    val along = (bends[i] + (k + unit(seed * 3) * 0.5f) / slots).mod(1f)
                     pointThroughInto(from, i, to, along, map.width, if (lane == 0) LANE else -LANE, point)
                     val cx = point[0]
                     val cy = point[1]
@@ -192,7 +214,9 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
             if (map.control[i] == Junction.ROUNDABOUT || map.control[i] == Junction.STOP) continue
             for (axis in 0..1) {
                 val row = axis == 0
-                if (held(i, vertical = !row)) continue
+                // Those going across fade as the lights hold them.
+                val going = 1f - held(i, vertical = !row)
+                if (going <= 0f) continue
                 val before = if (row) linked(x, y, Heading.WEST.toInt()) else linked(x, y, Heading.NORTH.toInt())
                 val after = if (row) linked(x, y, Heading.EAST.toInt()) else linked(x, y, Heading.SOUTH.toInt())
                 val busy = if (row) max(busyAt(x - 1, y), busyAt(x + 1, y)) else max(busyAt(x, y - 1), busyAt(x, y + 1))
@@ -203,7 +227,7 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                 val way = map.roadHeading[map.index(from, fromY)].toInt()
                 val along = if (row) way == Heading.EAST.toInt() || way == Heading.WEST.toInt() else way == Heading.NORTH.toInt() || way == Heading.SOUTH.toInt()
                 val ends = before != after
-                stream(row, if (along) way else 0, busy, 0f, 1f, queue = false, stem = if (ends) map.index(from, fromY) else -1)
+                stream(row, if (along) way else 0, busy, 0f, 1f, queue = false, stem = if (ends) map.index(from, fromY) else -1, shown = going)
             }
             continue
         }
@@ -228,130 +252,208 @@ private fun turnable(map: CityMap, here: Int, other: Int, inbound: Boolean): Boo
     return Heading.DX[h] == sx && Heading.DY[h] == sy
 }
 
-/** How fast traffic goes along a whole row or column of road, slower the busier it is, in tiles a second. */
-private fun lineSpeed(map: CityMap, across: Boolean, at: Int): Float {
+/**
+ * How fast traffic goes along a whole row or column of road, slower the
+ * busier it is, in tiles a second, into [room]'s speed; and how busy its
+ * roads with any traffic are on average, into its busy.
+ */
+private fun lineSpeed(map: CityMap, across: Boolean, at: Int, room: LooperRoom) {
     var sum = 0
     var count = 0
+    var loaded = 0
     val n = if (across) map.width else map.height
     for (k in 0 until n) {
         val i = if (across) map.index(k, at) else map.index(at, k)
         if (map.road[i].toInt() == 0) continue
-        sum += map.congestion[i].toInt() and 0xff
+        val load = map.congestion[i].toInt() and 0xff
+        sum += load
         count++
+        if (load > 0) loaded++
     }
     val busy = if (count == 0) 0f else sum / count.toFloat()
-    return BASE_SPEED * (1f - min(0.75f, busy / 340f))
+    room.speed = BASE_SPEED * (1f - min(0.75f, busy / 340f))
+    room.busy = if (loaded == 0) 0f else sum / loaded.toFloat()
 }
 
 /**
- * Each line's trams, buses or trolleybuses, as many as it has, spaced along
- * its route and going round it out and back: trams down the middle of their
- * track, buses keeping to the right. They pause at each stop, and slow in
- * traffic where there's no lane kept for them; the fuller the line, the more
- * riders show in the windows.
+ * Each line's trams, buses or trolleybuses as [fleet] has them, going round
+ * the line out and back: trams down the middle of their track, buses keeping
+ * to the right. The fuller the line, the more riders show in the windows.
  */
-internal fun DrawScope.drawTransit(map: CityMap, camera: Camera, time: Double, lines: Collection<LineState>, room: TransitRoom, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
+internal fun DrawScope.drawTransit(map: CityMap, camera: Camera, fleet: TransitFleet, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
     val t = camera.tilePx
     if (!transitShown(camera)) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
-    val spot = room.spot
-    eachTransit(map, time, lines, room) { line, pos, _ ->
-        val route = line.route
+    val spot = fleet.spot
+    for (r in fleet.runs.indices) {
+        val run = fleet.runs[r]
+        val line = (run.route as TransitFleet.Line).state
+        val route = run.tiles
         val n = route.size
+        if (n < 2) continue
         val tram = line.mode == Mode.TRAM
         val seats = if (tram) TRAM_SEATS else BUS_SEATS
         val seated = min(seats, ceil(seats * line.full / 100f).toInt())
-        val i = floor(pos + 0.5f).toInt()
-        val u = pos + 0.5f - i
-        val prev = route[(i - 1 + n) % n]
-        val here = route[i.mod(n)]
-        val next = route[(i + 1) % n]
-        // Buses round a roundabout's island; trams keep to their track through the middle.
-        if (!tram && map.control[here] == Junction.ROUNDABOUT && map.road[here].toInt() != 0 && beside(map, prev, here) && beside(map, here, next)) pointRoundInto(prev, here, next, u, map.width, KERB, spot)
-        else pointThroughInto(prev, here, next, u, map.width, if (tram) 0f else KERB, spot)
-        val cx = spot[0]
-        val cy = spot[1]
-        val heading = spot[2]
-        if (cx < topLeft.x - 1 || cx > bottomRight.x + 1 || cy < topLeft.y - 1 || cy > bottomRight.y + 1) return@eachTransit
-        if (behind(cx, cy)) return@eachTransit
-        val spot = camera.tileToScreen(cx, cy, size)
-        when (line.mode) {
-            Mode.TRAM -> car(spot, t, heading, 0.7f, 0.24f, TRAM_BODY, TRAM_ENDS)
-            Mode.TROLLEY -> {
-                car(spot, t, heading, 0.45f, 0.17f, TROLLEY_BODY, GLASS)
-                // Its two poles back and up to the wire.
-                rotate(heading, spot) {
-                    val back = Offset(spot.x - t * 0.15f, spot.y)
-                    drawLine(POLE, back, Offset(back.x - t * 0.2f, back.y - t * 0.05f), max(1f, t * 0.03f))
+        for (v in 0 until run.count) {
+            if (!run.shown(v)) continue
+            val alpha = run.alpha[v]
+            val pos = run.pos[v]
+            val i = floor(pos + 0.5f).toInt()
+            val u = pos + 0.5f - i
+            val prev = route[(i - 1).mod(n)]
+            val here = route[i.mod(n)]
+            val next = route[(i + 1).mod(n)]
+            // Buses round a roundabout's island; trams keep to their track through the middle.
+            if (!tram && map.control[here] == Junction.ROUNDABOUT && map.road[here].toInt() != 0 && beside(map, prev, here) && beside(map, here, next)) pointRoundInto(prev, here, next, u, map.width, KERB, spot)
+            else pointThroughInto(prev, here, next, u, map.width, if (tram) 0f else KERB, spot)
+            val cx = spot[0]
+            val cy = spot[1]
+            val heading = spot[2]
+            if (cx < topLeft.x - 1 || cx > bottomRight.x + 1 || cy < topLeft.y - 1 || cy > bottomRight.y + 1) continue
+            if (behind(cx, cy)) continue
+            val at = camera.tileToScreen(cx, cy, size)
+            when (line.mode) {
+                Mode.TRAM -> car(at, t, heading, 0.7f, 0.24f, TRAM_BODY, TRAM_ENDS, alpha)
+                Mode.TROLLEY -> {
+                    car(at, t, heading, 0.45f, 0.17f, TROLLEY_BODY, GLASS, alpha)
+                    // Its two poles back and up to the wire.
+                    rotate(heading, at) {
+                        val back = Offset(at.x - t * 0.15f, at.y)
+                        drawLine(POLE, back, Offset(back.x - t * 0.2f, back.y - t * 0.05f), max(1f, t * 0.03f), alpha = alpha)
+                    }
                 }
+                else -> car(at, t, heading, 0.45f, 0.17f, BUS_BODY, GLASS, alpha)
             }
-            else -> car(spot, t, heading, 0.45f, 0.17f, BUS_BODY, GLASS)
+            if (seated > 0 && t >= RIDERS_TILE_PX) riders(at, t, heading, if (tram) 0.7f else 0.45f, seats, seated, alpha)
+            night?.vehicle(cx, cy, at, t, heading, t * (if (tram) 0.7f else 0.45f), t * (if (tram) 0.24f else 0.17f), motor = true, alpha = alpha)
+            if (tram && night != null && alpha >= 0.5f && night.shows(cx, cy) && t >= NightLights.MIN_TILE_PX) night.windows(at, t, t * 0.7f, t * 0.24f, NightLights.CABIN)
         }
-        if (seated > 0 && t >= RIDERS_TILE_PX) riders(spot, t, heading, if (tram) 0.7f else 0.45f, seats, seated)
-        night?.vehicle(cx, cy, spot, t, heading, t * (if (tram) 0.7f else 0.45f), t * (if (tram) 0.24f else 0.17f), motor = true)
-        if (tram && night != null && night.shows(cx, cy) && t >= NightLights.MIN_TILE_PX) night.windows(spot, t, t * 0.7f, t * 0.24f, NightLights.CABIN)
     }
 }
 
 /** Whether trams and buses are drawn at [camera]'s zoom. */
 internal fun transitShown(camera: Camera) = camera.tilePx >= MIN_TILE_PX
 
-/** Room for [drawVehicles], kept between frames: each row's and column's speed, a point and a tile's ways and exits. */
+/**
+ * Room for [drawVehicles], kept between frames: each row's and column's
+ * speed and how busy it is, worked out once a frame, and its place along
+ * itself in tiles; each bend's place round it; a point and a tile's ways and exits.
+ */
 internal class LooperRoom {
-    private var speeds = FloatArray(0)
+    var speeds = FloatArray(0)
+        private set
+    var busys = FloatArray(0)
+        private set
+    var phases = DoubleArray(0)
+        private set
+    var bends = FloatArray(0)
+        private set
+    var speed = 0f
+    var busy = 0f
+    private var last = Double.NaN
     val point = FloatArray(3)
     val ways = IntArray(2)
     val exits = IntArray(4)
 
-    /** [n] speeds, all NaN. */
-    fun speeds(n: Int): FloatArray {
-        if (speeds.size != n) speeds = FloatArray(n)
+    /** Starts a frame at [time] for [lines] rows and columns and [tiles] tiles, the speeds all NaN; the seconds since the last, a little at most. */
+    fun step(time: Double, lines: Int, tiles: Int): Float {
+        if (speeds.size != lines) {
+            speeds = FloatArray(lines)
+            busys = FloatArray(lines)
+            phases = DoubleArray(lines)
+        }
+        if (bends.size != tiles) bends = FloatArray(tiles)
         speeds.fill(Float.NaN)
-        return speeds
-    }
-}
-
-/** Room for working out the trams' and buses' timetables, kept between frames. */
-internal class TransitRoom {
-    var moving = FloatArray(0)
-    var pause = FloatArray(0)
-    var hold = FloatArray(0)
-    var starts = FloatArray(0)
-    val spot = FloatArray(3)
-
-    fun room(n: Int) {
-        if (n <= moving.size) return
-        moving = FloatArray(n)
-        pause = FloatArray(n)
-        hold = FloatArray(n)
-        starts = FloatArray(n + 1)
+        val dt = if (last.isNaN()) 0f else (time - last).toFloat().coerceIn(0f, MAX_LOOP_STEP)
+        last = time
+        return dt
     }
 }
 
 /**
- * Each of [lines]' trams, buses and trolleybuses at [time], as its line,
- * where it is along the route in tiles, each tile's middle a whole number,
- * and whether it's standing at a stop: spaced along the route and going
- * round it out and back, pausing at each stop, slowed in traffic where
- * there's no lane kept for it. Buses and trolleybuses also stop at the line
+ * The trams, buses and trolleybuses on each line, kept between frames and
+ * moved on round the line's timetable: how long each tile takes to cross,
+ * slower in traffic where there's no lane kept for them, and a pause at each
+ * stop, eased into and out of. Buses and trolleybuses also stop at the line
  * of each crossing with stop signs, and make the time up between, so the
- * timetable's round takes as long as without them. Works in [room].
+ * round takes as long as without them. A line that runs fewer, or stops
+ * running, has those over finish their run at its start; one whose route
+ * changes carries each over to the same tile. Used on the screen's thread only.
  */
-private inline fun eachTransit(map: CityMap, time: Double, lines: Collection<LineState>, room: TransitRoom, each: (LineState, Float, Boolean) -> Unit) {
-    for (line in lines) {
-        val route = line.route
-        if (!line.running || route.size < 2 || line.vehicles <= 0) continue
+internal class TransitFleet : Fleet<TransitFleet.Line>() {
+    /** A line and its id, which stays the same when it changes. */
+    class Line(val id: Int, val state: LineState)
+
+    private var map: CityMap? = null
+    private var linesSeen: Map<Int, LineState>? = null
+    private var lines: List<Line> = emptyList()
+    private var moving = FloatArray(0)
+    private var pause = FloatArray(0)
+    private var hold = FloatArray(0)
+    private var starts = FloatArray(0)
+    /** The run and route the timetable above is for, this frame. */
+    private var tableFor: Run? = null
+    private var tableTiles: IntArray? = null
+    val spot = FloatArray(3)
+
+    /** Brings the vehicles up to [states] on [map] and moves them on to [time], fading by [real] seconds. */
+    fun update(map: CityMap, states: Map<Int, LineState>, time: Double, real: Double) {
+        this.map = map
+        tableFor = null
+        if (states !== linesSeen) {
+            linesSeen = states
+            lines = states.entries.map { Line(it.key, it.value) }
+        }
+        update(lines, Int.MAX_VALUE, time, real)
+    }
+
+    override fun tiles(route: Line) = route.state.route
+    override fun wanted(route: Line, most: Int) = if (!route.state.running || route.state.route.size < 2) 0 else max(0, route.state.vehicles)
+    override fun same(run: Run, route: Line) = (run.route as Line).id == route.id
+    override val byPlace: Boolean get() = false
+    override fun entry(run: Run): Double = 0.0
+    override fun exit(run: Run): Double = 0.0
+    override fun start(run: Run, n: Int, count: Int, time: Double): Double = (time / period(run) + n.toDouble() / count).mod(1.0)
+
+    override fun period(run: Run): Double {
+        table(run)
+        return starts[run.tiles.size].toDouble()
+    }
+
+    override fun carry(run: Run, i: Int, old: IntArray, oldPeriod: Double, phase: Double): Double {
+        if (old.size < 2 || run.tiles.size < 2) return Double.NaN
+        val near = floor(run.pos[i] + 0.5f).toInt().mod(old.size)
+        val j = nearestOn(run.tiles, old[near], near.toFloat(), old.size)
+        if (j < 0) return Double.NaN
+        // As far across the same tile, by the time it takes to cross it.
+        val across = (run.pos[i] + 0.5f - floor(run.pos[i] + 0.5f))
+        val period = period(run)
+        val at = starts[j] + across * moving[j] + (if (across >= 0.5f) pause[j] else 0f)
+        return at / period
+    }
+
+    /** Works out [run]'s timetable, unless it's the one worked out last this frame. */
+    private fun table(run: Run) {
+        if (tableFor === run && tableTiles === run.tiles) return
+        tableFor = run
+        tableTiles = run.tiles
+        val map = map ?: return
+        val route = run.tiles
         val n = route.size
-        val tram = line.mode == Mode.TRAM
+        if (starts.size < n + 1) {
+            moving = FloatArray(n)
+            pause = FloatArray(n)
+            hold = FloatArray(n)
+            starts = FloatArray(n + 1)
+        }
+        if (n < 2) {
+            starts[n] = 1f
+            return
+        }
+        val tram = (run.route as Line).state.mode == Mode.TRAM
         val speed = if (tram) TRAM_TILES else BUS_TILES
         val stopBit = if (tram) Stop.TRAM else Stop.BUS
-        // The line's timetable: how long each tile takes to cross, and the pause at a stop in its middle.
-        room.room(n)
-        val moving = room.moving
-        val pause = room.pause
-        val hold = room.hold
-        val starts = room.starts
         var moves = 0f
         var holds = 0f
         for (j in 0 until n) {
@@ -375,47 +477,101 @@ private inline fun eachTransit(map: CityMap, time: Double, lines: Collection<Lin
             hold[j] *= holdShare
             starts[j + 1] = starts[j] + moving[j] + pause[j] + hold[j]
         }
+    }
+
+    /** Places each of [run]'s vehicles along its route, as [Run.pos] and [Run.standing] have it. */
+    override fun placed(run: Run) {
+        val n = run.tiles.size
+        if (n < 2) return
+        table(run)
         val period = starts[n]
-        for (k in 0 until line.vehicles) {
-            // Where it is on the timetable, then on the route: half across its tile, any pause, the other half.
-            val at = (time + k * period / line.vehicles).mod(period.toDouble()).toFloat()
+        for (k in 0 until run.count) {
+            if (!run.shown(k)) continue
+            // Where it is on the timetable, then on the route.
+            val at = (run.phase[k] * period).toFloat()
             var j = 0
             while (j < n - 1 && starts[j + 1] <= at) j++
             val into = at - starts[j]
-            val half = moving[j] / 2f
-            // Then on to the stop sign's line, its front just short of the crossing, any hold there and the rest of the way.
-            val signAt = (1f - BUS_HALF - SIGN_SHORT) * moving[j]
-            val after = into - pause[j]
-            val atStop = into >= half && into < half + pause[j]
-            val atSign = hold[j] > 0f && !atStop && after >= signAt && after < signAt + hold[j]
-            val pos = when {
-                into < half -> j - 0.5f + into / moving[j]
-                atStop -> j.toFloat()
-                atSign -> j + 0.5f - BUS_HALF - SIGN_SHORT
-                after < signAt -> j - 0.5f + after / moving[j]
-                else -> j - 0.5f + (after - hold[j]) / moving[j]
+            // On to the stop sign's line, its front just short of the crossing, braking to any hold there and pulling away.
+            val sign = 1f - BUS_HALF - SIGN_SHORT
+            val signEase = if (hold[j] > 0f) {
+                min(min(STOP_EASE, 0.25f * hold[j] / moving[j]), if (pause[j] > 0f) sign - 0.5f - stopEase(moving[j], pause[j]) else 1f).coerceAtLeast(0f)
+            } else {
+                0f
             }
-            each(line, pos, atStop || atSign)
+            val signFrom = pause[j] + (sign - signEase) * moving[j]
+            val tt = into - signFrom
+            if (hold[j] > 0f && tt >= 0f) {
+                val atSign = tt >= 2 * signEase * moving[j] && tt < hold[j]
+                val across = if (atSign) sign else sign - signEase + easedAcross(tt, moving[j], signEase, hold[j], signEase)
+                run.pos[k] = j - 0.5f + across.coerceAtMost(1f)
+                run.standing[k] = atSign
+            } else {
+                val across = acrossStop(into, moving[j], pause[j])
+                run.pos[k] = j - 0.5f + across
+                run.standing[k] = pause[j] > 0f && across == 0.5f
+            }
         }
     }
 }
 
 /**
- * Calls [mark] for each crossing a tram, bus or trolleybus is on at [time],
- * or about to come onto while moving, so road traffic can wait for it to
- * pass. Not interchanges, where the roads don't meet. Works in [room].
+ * How far across a tile, 0 to 1, a tram or bus is [t] seconds onto it, when
+ * crossing it takes [moving] seconds and it stops [pause] seconds in the
+ * middle: at its speed, braking to a stand at the middle and pulling away
+ * again, the time for that taken out of the pause.
  */
-internal fun markTransit(map: CityMap, time: Double, lines: Collection<LineState>, room: TransitRoom, mark: (Int) -> Unit) {
-    eachTransit(map, time, lines, room) { line, pos, standing ->
-        val route = line.route
+internal fun acrossStop(t: Float, moving: Float, pause: Float): Float {
+    if (pause <= 0f || moving <= 0f) return (t / moving).coerceIn(0f, 1f)
+    return easedAcross(t, moving, 0.5f, pause, stopEase(moving, pause)).coerceAtMost(1f)
+}
+
+/** Tiles each side of a stop of [pause] seconds that a tram or bus taking [moving] seconds a tile brakes and pulls away over: half the pause at least is left standing. */
+private fun stopEase(moving: Float, pause: Float) = min(STOP_EASE, 0.25f * pause / moving)
+
+/**
+ * How far a tram or bus has gone in tiles [t] seconds on, at a tile every
+ * [moving] seconds, stopping [wait] seconds at [at] tiles: braking over the
+ * [ease] tiles before it and pulling away over those after, which takes twice
+ * as long as at speed, the time for that taken out of the wait.
+ */
+internal fun easedAcross(t: Float, moving: Float, at: Float, wait: Float, ease: Float): Float {
+    val v = 1f / moving
+    if (wait <= 0f) return t * v
+    val cruise = (at - ease) * moving
+    val brake = 2 * ease * moving
+    val stand = wait - brake
+    return when {
+        t < cruise -> t * v
+        t < cruise + brake -> (t - cruise).let { at - ease + v * it - v / brake * it * it / 2 }
+        t < cruise + brake + stand -> at
+        t < cruise + 2 * brake + stand -> (t - cruise - brake - stand).let { at + v / brake * it * it / 2 }
+        else -> at + ease + (t - cruise - 2 * brake - stand) * v
+    }
+}
+
+/**
+ * Calls [mark] for each crossing a tram, bus or trolleybus in [fleet] is on,
+ * or about to come onto while moving, so road traffic can wait for it to
+ * pass. Not interchanges, where the roads don't meet.
+ */
+internal inline fun markTransit(map: CityMap, fleet: TransitFleet, mark: (Int) -> Unit) {
+    for (r in fleet.runs.indices) {
+        val run = fleet.runs[r]
+        val route = run.tiles
         val n = route.size
-        val half = if (line.mode == Mode.TRAM) TRAM_HALF else BUS_HALF
-        val back = floor(pos - half + 0.5f).toInt()
-        val front = floor(pos + half + (if (standing) 0f else TRANSIT_LEAD) + 0.5f).toInt()
-        for (j in back..front) {
-            val i = route[j.mod(n)]
-            val control = map.control[i]
-            if (control != Junction.NONE && control != Junction.INTERCHANGE && map.road[i].toInt() != 0) mark(i)
+        if (n < 2) continue
+        val half = if ((run.route as TransitFleet.Line).state.mode == Mode.TRAM) TRAM_HALF else BUS_HALF
+        for (v in 0 until run.count) {
+            if (!run.shown(v)) continue
+            val pos = run.pos[v]
+            val back = floor(pos - half + 0.5f).toInt()
+            val front = floor(pos + half + (if (run.standing[v]) 0f else TRANSIT_LEAD) + 0.5f).toInt()
+            for (j in back..front) {
+                val i = route[j.mod(n)]
+                val control = map.control[i]
+                if (control != Junction.NONE && control != Junction.INTERCHANGE && map.road[i].toInt() != 0) mark(i)
+            }
         }
     }
 }
@@ -424,27 +580,27 @@ internal fun markTransit(map: CityMap, time: Double, lines: Collection<LineState
 private fun beside(map: CityMap, a: Int, b: Int) = abs(a % map.width - b % map.width) + abs(a / map.width - b / map.width) == 1
 
 /** [count] of [seats] riders as heads in a row down the middle of a tram or bus [length] tiles long. */
-private fun DrawScope.riders(at: Offset, t: Float, heading: Float, length: Float, seats: Int, count: Int) {
+private fun DrawScope.riders(at: Offset, t: Float, heading: Float, length: Float, seats: Int, count: Int, alpha: Float) {
     val inside = t * length * 0.72f
     val r = max(1f, t * 0.03f)
     rotate(heading, at) {
         for (k in 0 until count) {
             val x = at.x - inside / 2 + inside * (k + 0.5f) / seats
-            drawCircle(RIDER, r, Offset(x, at.y))
+            drawCircle(RIDER, r, Offset(x, at.y), alpha)
         }
     }
 }
 
 /** A tram, bus or trolleybus centred on [at], [heading] degrees clockwise from east, its ends picked out. */
-private fun DrawScope.car(at: Offset, t: Float, heading: Float, length: Float, width: Float, body: Color, ends: Color) {
+private fun DrawScope.car(at: Offset, t: Float, heading: Float, length: Float, width: Float, body: Color, ends: Color, alpha: Float) {
     val l = t * length
     val w = t * width
     rotate(heading, at) {
         val topLeft = Offset(at.x - l / 2, at.y - w / 2)
-        drawRect(body, topLeft, Size(l, w))
+        drawRect(body, topLeft, Size(l, w), alpha)
         val end = Size(l * 0.12f, w)
-        drawRect(ends, topLeft, end)
-        drawRect(ends, Offset(topLeft.x + l - end.width, topLeft.y), end)
+        drawRect(ends, topLeft, end, alpha)
+        drawRect(ends, Offset(topLeft.x + l - end.width, topLeft.y), end, alpha)
     }
 }
 
@@ -509,6 +665,10 @@ private fun unit(n: Int): Float {
 /** Tiles a second on a clear road. */
 private const val BASE_SPEED = 0.5f
 
+/** Seconds on the travel clock a queue at lights takes to fade in or out, and the longest step the loopers take in a frame. */
+private const val QUEUE_FADE = 1f
+private const val MAX_LOOP_STEP = 0.4f
+
 /** Cars down a lane repeat after this many places, longer than any row or column of road. */
 private const val WRAP = 4096
 
@@ -536,13 +696,14 @@ private const val TRAM_TILES = 0.55f
 private const val BUS_TILES = 0.45f
 private const val KERB = 0.15f
 
-/** How long a tram or bus waits at a stop, in seconds at normal speed. */
+/** How long a tram or bus waits at a stop, in seconds at normal speed, and the most of a tile it brakes over coming into one. */
 private const val STOP_SECONDS = 1.2f
+private const val STOP_EASE = 0.2f
 
 /** Half a tram's length and a bus's, in tiles, and how far ahead of one a crossing counts as taken. */
-private const val TRAM_HALF = 0.35f
-private const val BUS_HALF = 0.225f
-private const val TRANSIT_LEAD = 0.3f
+internal const val TRAM_HALF = 0.35f
+internal const val BUS_HALF = 0.225f
+internal const val TRANSIT_LEAD = 0.3f
 
 /**
  * How long a bus or trolleybus stops at the line of a crossing with stop

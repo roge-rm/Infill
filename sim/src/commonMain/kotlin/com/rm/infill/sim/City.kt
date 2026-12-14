@@ -5904,6 +5904,9 @@ class City(
     /** Every line as last worked out, for drawing its vehicles. */
     fun lineStates(): Collection<LineState> = transit.lines.values
 
+    /** The same by line id, replaced whole when they change, for the map to follow each line's vehicles. */
+    fun lineStatesById(): Map<Int, LineState> = transit.lines
+
     /** How line [id] is doing, as last worked out, or null if there's no such line. */
     fun lineState(id: Int): LineState? = transit.lines[id]
 
@@ -9641,6 +9644,8 @@ class City(
         val shrunk = buildings.values.filter { it.shrunkShort }
         w.count(shrunk.size)
         for (b in shrunk) w.int(b.id)
+        // Since version 54: last month's trip sample, for the map.
+        traffic.writeSample(w)
     }
 
     companion object {
@@ -10038,6 +10043,7 @@ class City(
                                 savedDirty = r.bool()
                                 repeat(r.count()) { c.buildings[r.int()]?.shrunkShort = true }
                             }
+                            if (version >= 54) c.traffic.readSample(r)
                         }
                     }
                 } else {

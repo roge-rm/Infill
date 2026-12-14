@@ -47,6 +47,25 @@ class SaveTest {
     }
 
     @Test
+    fun theTripSampleLoadsTheSame() {
+        val c = town()
+        val s = c.tripSample
+        assertTrue(s.size > 0)
+        val loaded = SaveGame.read(SaveGame.write(c)).tripSample
+        assertEquals(s.size, loaded.size)
+        assertEquals(s.trips, loaded.trips)
+        for (i in 0 until s.size) {
+            assertEquals(s.kind(i), loaded.kind(i))
+            assertEquals(s.weight(i), loaded.weight(i))
+            assertEquals(s.length(i), loaded.length(i))
+            for (j in 0 until s.length(i)) {
+                assertEquals(s.tile(i, j), loaded.tile(i, j), "route $i tile $j")
+                assertEquals(s.under(i, j), loaded.under(i, j), "route $i tunnel $j")
+            }
+        }
+    }
+
+    @Test
     fun aLoadedCityCarriesOnTheSame() {
         val original = town()
         val loaded = SaveGame.read(SaveGame.write(original))

@@ -147,7 +147,14 @@ fun MapView(
     var travelTime by remember { mutableDoubleStateOf(0.0) }
     val services = remember(game.city) { ServiceTrips() }
     val movers = remember(game.city) { TripMovers() }
-    val transitRoom = remember { TransitRoom() }
+    // The trams and buses, trains and ships, each kept on from frame to frame.
+    val transitFleet = remember(game.city) { TransitFleet() }
+    val trainFleet = remember(game.city) { TrainFleet() }
+    val shipFleet = remember(game.city) { ShipFleet() }
+    val ferryFleet = remember(game.city) { FerryFleet() }
+    // How far the looping traffic shows, 0 to 1, fading against the trips, and the real clock it was last eased at.
+    val loopFade = remember(game.city) { FloatArray(1) { -1f } }
+    val loopFadeAt = remember(game.city) { DoubleArray(1) { Double.NaN } }
     val moving = remember(renderer) { renderer?.let { MovingLayer(map, it) } }
     val nightLights = remember(renderer) { renderer?.let { NightLights(it) } }
     // The month the renderer last took how staffed work is.
@@ -171,9 +178,10 @@ fun MapView(
         }
     }
     val traffic = graphics.vehicles > 0 && game.city.stats.population > 0
-    val trains = graphics.trains > 0 && game.city.trainRoutes.isNotEmpty()
-    val ships = graphics.trains > 0 && game.city.shipRoutes.isNotEmpty()
-    val ferries = graphics.trains > 0 && game.city.ferryRoutes.isNotEmpty()
+    // Kept on while their fleets still have some fading out after the last route's gone.
+    val trains = graphics.trains > 0 && (game.city.trainRoutes.isNotEmpty() || trainFleet.runs.isNotEmpty())
+    val ships = graphics.trains > 0 && (game.city.shipRoutes.isNotEmpty() || shipFleet.runs.isNotEmpty())
+    val ferries = graphics.trains > 0 && (game.city.ferryRoutes.isNotEmpty() || ferryFleet.runs.isNotEmpty())
     val planes = graphics.trains > 0 && game.city.airTier > 0
     // Whether the last frame drew any smoke, so smoke off screen or too small to see doesn't keep the map redrawing.
     var plumesShown by remember { mutableStateOf(false) }
@@ -315,7 +323,7 @@ fun MapView(
                     city.year < ELECTRIC_TRAINS_FROM -> 1f
                     else -> 2f
                 }
-                val trains = trainSounds(city.trainRoutes, map.width, travelTime, graphics.trains, kind)
+                val trains = trainSounds(trainFleet, map.width, graphics.trains, kind)
                 sound.frame(listener, hourNow, dt, trains, frame)
                 AudioEngine.scene(frame.count, frame.keys, frame.recipes, frame.flags, frame.params)
                 for (shot in frame.shots) AudioEngine.event(shot.recipe, shot.params, shot.delay, seeds.nextInt())
@@ -445,26 +453,42 @@ fun MapView(
         drawWorks(map, camera)
         // Road traffic waits for a train at a crossing, and for a bridge that's open for a ship.
         stopped.clear()
-        if (ships) drawShips(game.city.shipRoutes, map, camera, travelTime, graphics.trains, graphics.smoke && game.city.year < Balance.STEAM_UNTIL, stopped, night)
+        if (ships) {
+            shipFleet.update(game.city.shipRoutes, graphics.trains, travelTime, realTime)
+            drawShips(shipFleet, map, camera, travelTime, graphics.smoke && game.city.year < Balance.STEAM_UNTIL, stopped, night)
+        }
         layer.begin(this)
-        if (trains) drawTrains(game.city.trainRoutes, map, camera, travelTime, graphics.trains, graphics.smoke, stopped, steam = game.city.year < Balance.STEAM_TRAINS_UNTIL, behind = behind, night = night)
-        if (ferries) drawFerries(game.city.ferryRoutes, map, camera, travelTime, night)
+        if (trains) {
+            trainFleet.update(game.city.trainRoutes, graphics.trains, travelTime, realTime)
+            drawTrains(trainFleet, map, camera, graphics.smoke, stopped, steam = game.city.year < Balance.STEAM_TRAINS_UNTIL, behind = behind, night = night, time = travelTime)
+        }
+        if (ferries) {
+            ferryFleet.update(game.city.ferryRoutes, graphics.trains, travelTime, realTime)
+            drawFerries(ferryFleet, map, camera, night)
+        }
         if (traffic) {
             drawSignals(map, camera, travelTime, behind, night)
             val sample = game.city.tripSample
+            transitFleet.update(map, game.city.lineStatesById(), travelTime, realTime)
             // Traffic waits for trams and buses only where they're drawn.
             movers.update(
-                sample, map, travelTime, realTime, graphics.movers, stopped, if (transitShown(camera)) game.city.lineStates() else emptyList(), game.revision,
-                hour, wet = weather.precipitation != Precipitation.None,
+                sample, map, travelTime, realTime, graphics.movers, stopped, if (transitShown(camera)) transitFleet else null, game.revision,
+                hour, wet = weather.precipitation != Precipitation.None, running = running,
             )
-            if (sample.size == 0 || graphics.movers == 0) {
-                // No trips to follow, just after loading say, or graphics too low for them: traffic looping by last month's volumes instead.
-                drawPeople(game.city, map, camera, game.city.year, travelTime, behind)
-                drawVehicles(map, camera, game.city.year, travelTime, graphics.vehicles, stopped, looperRoom, behind = behind, night = night)
-            } else {
-                with(movers) { draw(map, camera, game.city.year, behind, night) }
+            // No trips to follow, in a new town say, or graphics too low for them: traffic looping by last month's
+            // volumes instead, fading out over a second as the trips fade in, and back.
+            val loops = sample.size == 0 || graphics.movers == 0
+            // Paused, the map isn't drawn again to fade them: straight there.
+            if (loopFade[0] < 0f || !running) loopFade[0] = if (loops) 1f else 0f
+            val since = if (loopFadeAt[0].isNaN()) 0f else (realTime - loopFadeAt[0]).toFloat().coerceIn(0f, FILL_FADE)
+            loopFadeAt[0] = realTime
+            loopFade[0] = if (loops) min(1f, loopFade[0] + since / FILL_FADE) else max(0f, loopFade[0] - since / FILL_FADE)
+            if (loopFade[0] > 0f) {
+                drawPeople(game.city, map, camera, game.city.year, travelTime, behind, loopFade[0])
+                drawVehicles(map, camera, game.city.year, travelTime, graphics.vehicles, stopped, looperRoom, behind = behind, night = night, alpha = loopFade[0])
             }
-            drawTransit(map, camera, travelTime, game.city.lineStates(), transitRoom, behind, night)
+            with(movers) { draw(map, camera, game.city.year, behind, night) }
+            drawTransit(map, camera, transitFleet, behind, night)
             services.update(game.city.callouts, map, travelTime, game.city.year)
             with(services) { draw(map, camera, game.city.year, realTime, behind, night) }
         }

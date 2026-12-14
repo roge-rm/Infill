@@ -12,18 +12,23 @@ import com.rm.infill.sim.CalloutKind
 import com.rm.infill.sim.CityMap
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
  * The service vehicles out on the roads: each callout from the sim is driven
- * once, along its route and through its stops, then it's gone. Kept for the
- * life of the map view; moved on by the travel clock, so they stop when
- * the game's paused.
+ * once, along its route and through its stops, then it's gone. Each eases
+ * into and out of its stops, and fades in as it sets off and out as it gets
+ * back. Kept for the life of the map view; moved on by the travel clock, so
+ * they stop when the game's paused.
  */
 internal class ServiceTrips {
     private class Trip(val c: Callout) {
         /** Where it is along the route, in tiles from the start. */
         var pos = 0f
         var wait = 0f
+        /** How fast it's going now, in tiles a second. */
+        var v = 0f
         /** The next of its stops. */
         var next = 0
         /** On its way out, lights on if it's urgent. */
@@ -56,18 +61,26 @@ internal class ServiceTrips {
                 if (c.kind == CalloutKind.FIRE && map.fire[c.at] > 0) t.wait = max(t.wait, HOLD)
                 continue
             }
-            t.pos += dt * when {
+            val speed = when {
                 horseDrawn(c.kind, year) -> if (c.urgent && t.out) HORSE_URGENT_TILES else SLOW_TILES
                 lit(t, map, year) -> URGENT_TILES
                 else -> SLOW_TILES
             }
+            // Easing toward its speed, and braking in time for its next stop or the end.
             val stop = c.stops.getOrNull(t.next)
-            if (stop != null && t.pos >= stop) {
+            val end = (c.route.size - 1).toFloat()
+            var v = if (t.v < speed) min(speed, t.v + ACCEL * dt) else max(speed, t.v - DECEL * dt)
+            val room = (stop?.toFloat() ?: end) - t.pos
+            v = min(v, if (room <= 0f) 0f else DECEL * (sqrt(dt * dt + 2 * room / DECEL) - dt))
+            t.v = v
+            t.pos += dt * v
+            if (stop != null && t.pos >= stop - ARRIVED) {
                 t.pos = stop.toFloat()
                 t.wait = DWELL[c.kind.ordinal]
                 t.next++
+                t.v = 0f
             }
-            if (t.pos >= c.route.size - 1) trips.removeAt(k + 1)
+            if (t.pos >= end - ARRIVED) trips.removeAt(k + 1)
         }
     }
 
@@ -113,17 +126,19 @@ internal class ServiceTrips {
             val spot = camera.tileToScreen(cx, cy, size)
             val lights = lit(trip, map, year)
             val shows = night != null && night.shows(cx, cy)
+            // Fading in as it sets off and out as it gets back.
+            val alpha = min(trip.pos, n - 1 - trip.pos).let { (it / FADE_TILES).coerceIn(0f, 1f) }
             if (t < MIN_TILE_PX) {
                 if (lights) {
                     val radius = max(MIN_GLOW_RADIUS, t * 0.45f)
                     val colour = if (flash) RED else second(c.kind)
-                    glow(spot, radius, colour)
-                    if (shows) nightGlow(night, spot.x, spot.y, radius, colour)
+                    glow(spot, radius, colour, alpha)
+                    if (shows) nightGlow(night, spot.x, spot.y, radius, colour, alpha)
                 }
                 continue
             }
-            vehicle(spot, t, heading, c.kind, year, if (lights) flash else null)
-            if (shows) nightLights(night, cx, cy, spot, t, heading, c.kind, year, if (lights) flash else null)
+            vehicle(spot, t, heading, c.kind, year, if (lights) flash else null, alpha)
+            if (shows) nightLights(night, cx, cy, spot, t, heading, c.kind, year, if (lights) flash else null, alpha)
         }
     }
 }
@@ -133,7 +148,7 @@ internal class ServiceTrips {
  * [heading] degrees clockwise from east, drawn by a horse before its motor
  * came in. [flash] is which of its lights is lit, null with them off.
  */
-private fun DrawScope.vehicle(at: Offset, t: Float, heading: Float, kind: CalloutKind, year: Int, flash: Boolean?) {
+private fun DrawScope.vehicle(at: Offset, t: Float, heading: Float, kind: CalloutKind, year: Int, flash: Boolean?, alpha: Float) {
     val horse = horseDrawn(kind, year)
     val length = t * LENGTH[kind.ordinal]
     val width = t * 0.17f
@@ -144,25 +159,25 @@ private fun DrawScope.vehicle(at: Offset, t: Float, heading: Float, kind: Callou
         if (horse) {
             // The cart behind, the horse ahead of it.
             val cart = length * 0.6f
-            drawRect(body, Offset(left, top), Size(cart, width))
-            drawRect(HORSE, Offset(left + cart + length * 0.05f, at.y - width * 0.25f), Size(length * 0.35f, width * 0.5f))
-            if (kind == CalloutKind.FIRE) drawRect(BRASS, Offset(left + cart * 0.55f, at.y - width * 0.3f), Size(cart * 0.3f, width * 0.6f))
+            drawRect(body, Offset(left, top), Size(cart, width), alpha = alpha)
+            drawRect(HORSE, Offset(left + cart + length * 0.05f, at.y - width * 0.25f), Size(length * 0.35f, width * 0.5f), alpha = alpha)
+            if (kind == CalloutKind.FIRE) drawRect(BRASS, Offset(left + cart * 0.55f, at.y - width * 0.3f), Size(cart * 0.3f, width * 0.6f), alpha = alpha)
             return@rotate
         }
-        drawRect(body, Offset(left, top), Size(length, width))
+        drawRect(body, Offset(left, top), Size(length, width), alpha = alpha)
         // The cab at the front.
         val cab = length * if (kind == CalloutKind.POLICE) 0.3f else 0.22f
-        drawRect(GLASS, Offset(left + length - cab, top + width * 0.12f), Size(cab * 0.7f, width * 0.76f))
+        drawRect(GLASS, Offset(left + length - cab, top + width * 0.12f), Size(cab * 0.7f, width * 0.76f), alpha = alpha)
         when (kind) {
             // A ladder down its back.
-            CalloutKind.FIRE -> drawRect(LADDER, Offset(left + length * 0.08f, at.y - width * 0.15f), Size(length * 0.6f, width * 0.3f))
+            CalloutKind.FIRE -> drawRect(LADDER, Offset(left + length * 0.08f, at.y - width * 0.15f), Size(length * 0.6f, width * 0.3f), alpha = alpha)
             CalloutKind.AMBULANCE -> {
                 val s = width * 0.5f
-                drawRect(CROSS, Offset(left + length * 0.3f - s / 2, at.y - s / 6), Size(s, s / 3))
-                drawRect(CROSS, Offset(left + length * 0.3f - s / 6, at.y - s / 2), Size(s / 3, s))
+                drawRect(CROSS, Offset(left + length * 0.3f - s / 2, at.y - s / 6), Size(s, s / 3), alpha = alpha)
+                drawRect(CROSS, Offset(left + length * 0.3f - s / 6, at.y - s / 2), Size(s / 3, s), alpha = alpha)
             }
-            CalloutKind.POLICE -> drawRect(GLASS, Offset(left + length * 0.12f, top + width * 0.12f), Size(length * 0.2f, width * 0.76f))
-            CalloutKind.GARBAGE -> drawRect(BIN, Offset(left + length * 0.06f, top + width * 0.1f), Size(length * 0.66f, width * 0.8f))
+            CalloutKind.POLICE -> drawRect(GLASS, Offset(left + length * 0.12f, top + width * 0.12f), Size(length * 0.2f, width * 0.76f), alpha = alpha)
+            CalloutKind.GARBAGE -> drawRect(BIN, Offset(left + length * 0.06f, top + width * 0.1f), Size(length * 0.66f, width * 0.8f), alpha = alpha)
         }
         if (flash != null) {
             val r = max(1.5f, width * 0.3f)
@@ -170,19 +185,19 @@ private fun DrawScope.vehicle(at: Offset, t: Float, heading: Float, kind: Callou
             val near = Offset(x, at.y - width * 0.3f)
             val far = Offset(x, at.y + width * 0.3f)
             // Whichever's lit glows out over the road around it.
-            glow(if (flash) near else far, t * 0.4f, if (flash) RED else second(kind))
-            drawCircle(if (flash) LIT_RED else DIM, r, near)
-            drawCircle(if (flash) DIM else LIT_SECOND[kind.ordinal], r, far)
+            glow(if (flash) near else far, t * 0.4f, if (flash) RED else second(kind), alpha)
+            drawCircle(if (flash) LIT_RED else DIM, r, near, alpha = alpha)
+            drawCircle(if (flash) DIM else LIT_SECOND[kind.ordinal], r, far, alpha = alpha)
         }
     }
 }
 
 /** The lights [vehicle] draws, into [night]: its headlights, and its flashing lights and their glow. */
-private fun nightLights(night: NightLights, x: Float, y: Float, at: Offset, t: Float, heading: Float, kind: CalloutKind, year: Int, flash: Boolean?) {
+private fun nightLights(night: NightLights, x: Float, y: Float, at: Offset, t: Float, heading: Float, kind: CalloutKind, year: Int, flash: Boolean?, alpha: Float) {
     val horse = horseDrawn(kind, year)
     val length = t * LENGTH[kind.ordinal]
     val width = t * 0.17f
-    night.vehicle(x, y, at, t, heading, length, width, motor = !horse)
+    night.vehicle(x, y, at, t, heading, length, width, motor = !horse, alpha = alpha)
     if (horse || flash == null) return
     // Where [vehicle] puts them, ahead of the middle and either side.
     val cab = length * if (kind == CalloutKind.POLICE) 0.3f else 0.22f
@@ -192,23 +207,23 @@ private fun nightLights(night: NightLights, x: Float, y: Float, at: Offset, t: F
     night.turn(heading)
     val lx = night.ax(at, along, side)
     val ly = night.ay(at, along, side)
-    nightGlow(night, lx, ly, t * 0.4f, if (flash) RED else second(kind))
-    night.lamp(lx, ly, r, (if (flash) LIT_RED else LIT_SECOND[kind.ordinal]).toArgb())
+    nightGlow(night, lx, ly, t * 0.4f, if (flash) RED else second(kind), alpha)
+    night.lamp(lx, ly, r, (if (flash) LIT_RED else LIT_SECOND[kind.ordinal]).toArgb(), alpha)
 }
 
 /** [glow], into [night]. */
-private fun nightGlow(night: NightLights, x: Float, y: Float, radius: Float, colour: Color) {
+private fun nightGlow(night: NightLights, x: Float, y: Float, radius: Float, colour: Color, alpha: Float) {
     val c = colour.toArgb()
-    night.lamp(x, y, radius, c, 0.18f)
-    night.lamp(x, y, radius * 0.6f, c, 0.3f)
-    night.lamp(x, y, radius * 0.3f, c, 0.55f)
+    night.lamp(x, y, radius, c, 0.18f * alpha)
+    night.lamp(x, y, radius * 0.6f, c, 0.3f * alpha)
+    night.lamp(x, y, radius * 0.3f, c, 0.55f * alpha)
 }
 
-/** A soft glow of [colour], [radius] across, centred on [at]. */
-private fun DrawScope.glow(at: Offset, radius: Float, colour: Color) {
-    drawCircle(colour.copy(alpha = 0.18f), radius, at)
-    drawCircle(colour.copy(alpha = 0.3f), radius * 0.6f, at)
-    drawCircle(colour.copy(alpha = 0.55f), radius * 0.3f, at)
+/** A soft glow of [colour], [radius] across, centred on [at], at [alpha]. */
+private fun DrawScope.glow(at: Offset, radius: Float, colour: Color, alpha: Float) {
+    drawCircle(colour, radius, at, alpha = 0.18f * alpha)
+    drawCircle(colour, radius * 0.6f, at, alpha = 0.3f * alpha)
+    drawCircle(colour, radius * 0.3f, at, alpha = 0.55f * alpha)
 }
 
 /** The other of a vehicle's two lights: blue for the police, white for an ambulance, red again for a fire engine. */
@@ -240,6 +255,16 @@ private const val MOST = 60
  * pace, so it keeps up with the lights.
  */
 private const val MAX_STEP = 0.4f
+
+/**
+ * How fast it picks up speed and brakes, in tiles a second each second, how
+ * close to a stop in tiles counts as there, and over how many tiles from the
+ * start and end of its way it fades in and out.
+ */
+private const val ACCEL = 1f
+private const val DECEL = 2f
+private const val ARRIVED = 0.002f
+private const val FADE_TILES = 0.4f
 
 /** How far right of the middle of the road it keeps. */
 private const val KERB = 0.15f

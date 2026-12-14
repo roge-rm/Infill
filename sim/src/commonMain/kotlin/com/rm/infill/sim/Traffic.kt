@@ -1421,6 +1421,13 @@ internal class Traffic(private val map: CityMap) {
         measured = r.bool()
     }
 
+    /** Since save version 54: last month's trip sample, so the map has its traffic straight after loading. */
+    internal fun writeSample(w: SaveWriter) = tripSample.write(w, map.width)
+
+    internal fun readSample(r: SaveReader) {
+        tripSample = TripSample.read(r, map.width, map.size)
+    }
+
     /** Since save version 53: the road tiles out of every worker's reach this month. */
     internal fun writeUnreached(w: SaveWriter) {
         w.count(unreached.count { it })

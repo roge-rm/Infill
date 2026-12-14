@@ -127,8 +127,18 @@ class TownSound(private val city: City) {
     /** Where the player's looking: the middle of the view and how far it reaches each way, in tiles, and how close in (0 far out, 1 right in). */
     class Listener(val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float, val closeness: Float)
 
-    /** Something moving that makes its own sound, such as a train, at [x], [y] in tiles. */
-    class Mover(val key: Int, val recipe: Int, val x: Float, val y: Float, val p1: Float, val p2: Float, val loudness: Float = 1f)
+    /** Something moving that makes its own sound, such as a train, at [x], [y] in tiles. Set again each frame by whoever keeps it. */
+    class Mover(var key: Int, var recipe: Int, var x: Float, var y: Float, var p1: Float, var p2: Float, var loudness: Float = 1f) {
+        fun set(key: Int, recipe: Int, x: Float, y: Float, p1: Float, p2: Float, loudness: Float) {
+            this.key = key
+            this.recipe = recipe
+            this.x = x
+            this.y = y
+            this.p1 = p1
+            this.p2 = p2
+            this.loudness = loudness
+        }
+    }
 
     /** A one-shot to fire now, or [delay] seconds from now. */
     class Shot(val recipe: Int, val params: FloatArray, val delay: Float = 0f)
@@ -286,7 +296,8 @@ class TownSound(private val city: City) {
         }
 
         // Trains and such, where the map has them.
-        for (mv in movers) {
+        for (m in movers.indices) {
+            val mv = movers[m]
             val dx = mv.x - at.x
             val dy = mv.y - at.y
             val reach = max(at.halfWidth, at.halfHeight).coerceAtLeast(4f)

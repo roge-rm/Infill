@@ -53,6 +53,35 @@ class TripSample private constructor(
         return lo
     }
 
+    /**
+     * Into a save, for the map's traffic straight after loading. Each tile as
+     * a byte for the way it steps from the one before, 4 more in a tunnel, or
+     * [JUMP] and the tile itself where they don't touch.
+     */
+    internal fun write(w: SaveWriter, width: Int) {
+        w.long(trips)
+        w.count(size)
+        for (i in 0 until size) {
+            w.count(kinds[i])
+            w.count(weights[i])
+            val n = length(i)
+            w.count(n)
+            var prev = -1
+            for (j in 0 until n) {
+                val tile = tile(i, j)
+                val step = if (prev < 0) -1 else stepOf(prev, tile, width)
+                val under = if (under(i, j)) 4 else 0
+                if (step < 0) {
+                    w.count(JUMP + under)
+                    w.count(tile)
+                } else {
+                    w.count(step + under)
+                }
+                prev = tile
+            }
+        }
+    }
+
     companion object {
         const val CAR = 0
         const val TRUCK = 1
@@ -66,6 +95,53 @@ class TripSample private constructor(
         internal fun tileOf(stored: Int) = if (stored < 0) -1 - stored else stored
 
         val EMPTY = TripSample(IntArray(0), IntArray(0), IntArray(1), IntArray(0), 0L)
+
+        /** Codes for each tile in a save: 0 to 3 a step north, east, south or west, 4 more in a tunnel, and [JUMP] for a tile given whole. */
+        private const val JUMP = 8
+
+        private fun stepOf(a: Int, b: Int, width: Int): Int = when (b - a) {
+            -width -> 0
+            1 -> if (b % width != 0) 1 else -1
+            width -> 2
+            -1 -> if (a % width != 0) 3 else -1
+            else -> -1
+        }
+
+        /** As [write] put it, on a map [width] wide with [tiles] tiles. */
+        internal fun read(r: SaveReader, width: Int, tiles: Int): TripSample {
+            val trips = r.long()
+            val size = r.count()
+            if (size > MAX * 2) throw SaveError("too many trips")
+            val kinds = IntArray(size)
+            val weights = IntArray(size)
+            val offsets = IntArray(size + 1)
+            val stored = IntList()
+            for (i in 0 until size) {
+                kinds[i] = r.count()
+                if (kinds[i] > CYCLIST) throw SaveError("a trip of no kind")
+                weights[i] = r.count()
+                offsets[i] = stored.size
+                var prev = -1
+                repeat(r.count()) {
+                    val code = r.count()
+                    if (code > JUMP + 4) throw SaveError("a trip of no shape")
+                    val jump = code and JUMP != 0
+                    if (!jump && prev < 0) throw SaveError("a trip with no start")
+                    val tile = if (jump) r.count() else when (code and 3) {
+                        0 -> prev - width
+                        1 -> prev + 1
+                        2 -> prev + width
+                        else -> prev - 1
+                    }
+                    if (tile !in 0 until tiles) throw SaveError("a trip off the map")
+                    stored.add(if (code and 4 != 0) -1 - tile else tile)
+                    prev = tile
+                }
+            }
+            offsets[size] = stored.size
+            if (size == 0) return if (trips == 0L) EMPTY else TripSample(IntArray(0), IntArray(0), IntArray(1), IntArray(0), trips)
+            return TripSample(kinds, weights, offsets, IntArray(stored.size) { stored[it] }, trips)
+        }
 
         /**
          * From [legs], laid out [kind, start, end, trips, tiles, tile...], a
