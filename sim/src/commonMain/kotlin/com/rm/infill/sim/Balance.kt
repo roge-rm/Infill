@@ -414,6 +414,8 @@ object Balance {
     /** A shop, works, office or farm under this percent staffed for STAFF_MONTHS months in a row stops growing and may come down a rung. */
     const val STAFF_LOW = 40
     const val STAFF_MONTHS = 6
+    /** Percent of a shop, works, office or farm's tax it pays with no staff at all; the rest goes by its staffing. */
+    const val STAFF_PAY = 50
     /** Inspect gives the reason for a work building under this percent staffed. */
     const val STAFF_WARN = 60
 

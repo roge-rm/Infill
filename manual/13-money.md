@@ -11,7 +11,7 @@ Tap the money in the strip for the budget. There are three rates, each from 0 to
 - **Shops**, paid on shop jobs. Offices pay one and a half times the shop rate. A shop that can't get stock pays less.
 - **Industry**, paid on works and farm jobs.
 
-A shop, office, works or farm pays tax on the share of its staff it has, so a short-staffed one pays less.
+A shop, office, works or farm pays half its tax however it's staffed and the rest on the share of its staff it has, so a short-staffed one pays less.
 
 Everything pays more on dear land. Mixed use pays both: its flats on the homes rate and its shops on the shops rate. Buildings still going up pay nothing, and nor do businesses closed by a flood.
 

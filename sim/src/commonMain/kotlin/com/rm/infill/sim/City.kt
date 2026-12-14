@@ -8874,8 +8874,8 @@ class City(
             val open = 1.0 - min(b.closedDays.toDouble(), days) / days
             b.closedDays = 0
             val worth = (Balance.WORTH_BASE + (map.landValue[map.index(b.x, b.y)].toInt() and 0xff) / Balance.WORTH_PER) * open
-            // Work pays by the staff it had.
-            val staffed = workStaff(b) / 100.0
+            // Work pays part of its tax however it's staffed, and the rest by the staff it had.
+            val staffed = (Balance.STAFF_PAY + (100 - Balance.STAFF_PAY) * workStaff(b) / 100) / 100.0
             when {
                 // Homes over shops pay as both: the homes rate on the flats and the shops rate on the shops.
                 b.type.zone == Zone.MIXED -> {

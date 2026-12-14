@@ -11,7 +11,7 @@ Touchez l'argent dans la barre pour le budget. Il y a trois taux, chacun de 0 à
 - **Commerces**, payée sur les emplois des commerces. Les bureaux paient une fois et demie le taux des commerces. Un commerce qui ne reçoit pas de marchandises paie moins.
 - **Industrie**, payée sur les emplois des usines et des fermes.
 
-Un commerce, un bureau, une usine ou une ferme paie des taxes selon la part de son personnel qu'il a, alors un bâtiment à court de personnel paie moins.
+Un commerce, un bureau, une usine ou une ferme paie la moitié de ses taxes quel que soit son personnel et le reste selon la part de son personnel qu'il a, alors un bâtiment à court de personnel paie moins.
 
 Tout paie plus sur un terrain cher. Le zonage mixte paie les deux : ses appartements au taux des logements et ses commerces au taux des commerces. Les bâtiments en construction ne paient rien, pas plus que les commerces fermés par une inondation.
 
