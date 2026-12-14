@@ -1761,6 +1761,7 @@ class City(
                     forcedOut += clearOut(it)
                     removed += it
                     removeBuilding(it)
+                    if (it.type.zone != Zone.NONE) leaveRubble(it)
                 }
                 m.road[i] = Road.NONE
                 m.roadHeading[i] = Heading.BOTH
@@ -1919,6 +1920,8 @@ class City(
             map.setTileFix(e.tiles[k], e.fixAfter[k])
             if (map.mendingDays(e.tiles[k]) > 0) mendingTiles += e.tiles[k] else mendingTiles -= e.tiles[k]
         }
+        // Bulldozed again: the lots lie cleared as they did the first time. Whatever stands there now clears it in [restamp].
+        for (b in e.removed) if (b.type.zone != Zone.NONE) leaveRubble(b)
         restamp(e.tiles)
         // Filled in or dug out: the water's changed shape.
         flowDirty = true
@@ -2106,8 +2109,39 @@ class City(
             if (b.people?.empty == true || (monthNow - b.built >= old && rng.nextInt(Balance.NONCONFORMING_ODDS) == 0)) {
                 forRect(b.x, b.y, b.x + b.type.width - 1, b.y + b.type.height - 1) { townChanges += it }
                 removeBuilding(b)
+                leaveRubble(b)
                 networksChanged()
             }
+        }
+    }
+
+    /** Lots cleared lately, by map index, each counting down its [CityMap.rubble] days. */
+    private val rubbleLots = LinkedHashSet<Int>()
+
+    /** Leaves [b]'s lots cleared for [Balance.RUBBLE_DAYS] once it has come down. */
+    private fun leaveRubble(b: Building) {
+        forRect(b.x, b.y, b.x + b.type.width - 1, b.y + b.type.height - 1) {
+            map.rubble[it] = Balance.RUBBLE_DAYS.toByte()
+            rubbleLots += it
+        }
+    }
+
+    /** Cleared lots count down a day. Those built on or done are free to grow on again. */
+    private fun rubbleDay() {
+        if (rubbleLots.isEmpty()) return
+        val it = rubbleLots.iterator()
+        while (it.hasNext()) {
+            val i = it.next()
+            val left = map.rubble[i] - 1
+            // Built on, paved or flooded by the player: nothing left to show.
+            val covered = map.building[i] != 0 || map.road[i] != Road.NONE || map.rail[i] != Rail.NONE || map.terrain[i] == Terrain.WATER || map.terrain[i] == Terrain.TREES
+            if (left > 0 && !covered) {
+                map.rubble[i] = left.toByte()
+                continue
+            }
+            map.rubble[i] = 0
+            it.remove()
+            if (!covered) townChanges += i
         }
     }
 
@@ -2137,6 +2171,7 @@ class City(
             map.fire[i] = min(b.burning, 127).toByte()
             map.forSale[i] = b.people?.empty == true
             map.site[i] = sitePhase(b)
+            map.rubble[i] = 0
         }
     }
 
@@ -2164,6 +2199,7 @@ class City(
             map.fire[i] = if (b == null) 0 else min(b.burning, 127).toByte()
             map.forSale[i] = b?.people?.empty == true
             map.site[i] = if (b == null) 0 else sitePhase(b)
+            if (b != null) map.rubble[i] = 0
         }
     }
 
@@ -2176,6 +2212,7 @@ class City(
         if (networksDirty) updateNetworks()
         for (b in buildings.values) b.age++
         burnDay()
+        rubbleDay()
         sendCallouts()
         mendDay()
         buildDay()
@@ -4982,6 +5019,7 @@ class City(
                 events += CityEvent(EventKind.BuildingLost, b.x, b.y, b.type)
                 forRect(b.x, b.y, b.x + b.type.width - 1, b.y + b.type.height - 1) { townChanges += it }
                 removeBuilding(b)
+                leaveRubble(b)
                 networksChanged()
             }
         }
@@ -7342,22 +7380,24 @@ class City(
     /** How much each zone may still grow (or has to shrink) this month, in residents or jobs. */
     private val quota = IntArray(Zone.COUNT)
 
+    /** How much each zone may grow or shrink a day, in residents or jobs: its quota shared over the week until demand's worked out again. */
+    private val daily = IntArray(Zone.COUNT)
+
+    /** Each zone grows or shrinks by its [daily] share, at least one building a day while there's any quota left. */
     private fun growDay() {
-        val left = daysIn(month, year) - day + 1
         // Homes are filled with newcomers as they grow, and newcomers need a way in.
         val open = hasWayIn()
         for (zone in 1 until Zone.COUNT) {
             if (!open && (zone == Zone.RESIDENTIAL.toInt() || zone == Zone.MIXED.toInt())) continue
-            var events = 0
-            val most = 1 + abs(quota[zone]) / (left * 6)
-            while (quota[zone] != 0 && events < most) {
+            var today = 0
+            while (quota[zone] != 0 && (today == 0 || today < daily[zone])) {
                 val moved = if (quota[zone] > 0) growOnce(zone.toByte()) else shrinkOnce(zone.toByte())
                 if (moved == 0) {
                     // Nowhere to grow or shrink today.
                     break
                 }
                 quota[zone] = if (quota[zone] > 0) max(0, quota[zone] - moved) else min(0, quota[zone] + moved)
-                events++
+                today += moved
             }
         }
     }
@@ -7380,6 +7420,8 @@ class City(
             if (!nearRoad[i]) return@repeat
             val b = buildings[map.building[i]]
             if (b != null && (b.age < Balance.REBUILD_DAYS || b.underway > 0 || b.burning > 0)) return@repeat
+            // A lot cleared lately lies empty a few days first.
+            if (b == null && map.rubble[i].toInt() != 0) return@repeat
             // A protected district keeps its heritage.
             if (b != null && districtAt(i)?.heritage == true && isHeritage(b)) return@repeat
             // No one to build on to an empty home.
@@ -7415,6 +7457,8 @@ class City(
             b.type.large -> {
                 forRect(b.x, b.y, b.x + b.type.width - 1, b.y + b.type.height - 1) { townChanges += it }
                 removeBuilding(b)
+                // The rest of its lots lie cleared; the new building clears its own.
+                leaveRubble(b)
                 addBuilding(type, best % map.width, best / map.width, rng.nextInt(1000), underway = type.buildDays)
                 networksChanged()
                 type.capacity
@@ -7499,6 +7543,7 @@ class City(
                 val inside = there != null && there.id == replacing?.id && there.x >= ax && there.y >= ay &&
                     there.x + there.type.width <= ax + t.width && there.y + there.type.height <= ay + t.height
                 if (there != null && (there.type.large && !inside || there.underway > 0 || there.burning > 0)) ok = false
+                if (there == null && map.rubble[j].toInt() != 0) ok = false
                 // Work held back for want of staff isn't taken in either.
                 if (there != null && (there.shrunkShort || there.understaffed >= Balance.STAFF_MONTHS)) ok = false
                 // Up to medium density, a bigger building only takes in neighbours a rung or more below it,
@@ -7629,6 +7674,8 @@ class City(
                     forRect(b.x, b.y, b.x + b.type.width - 1, b.y + b.type.height - 1) { map.brownfield[it] = 1 }
                 }
                 removeBuilding(b)
+                // A site given up was never built; it just goes.
+                if (b.underway == 0) leaveRubble(b)
                 networksChanged()
                 forRect(b.x, b.y, b.x + b.type.width - 1, b.y + b.type.height - 1) { townChanges += it }
                 return removed
@@ -7636,6 +7683,8 @@ class City(
             b.type.large -> {
                 removed = b.type.capacity - previous.capacity
                 removeBuilding(b)
+                // The rest of its lots lie cleared; the first is built on again at once.
+                leaveRubble(b)
                 forRect(b.x, b.y, b.x + b.type.width - 1, b.y + b.type.height - 1) { townChanges += it }
                 addBuilding(previous, b.x, b.y, b.variant)
                 networksChanged()
@@ -8586,6 +8635,10 @@ class City(
             }
             else -> min(0, min(quota[r], quota[sh] * Balance.MIXED_PEOPLE_PER_JOB)) / 2
         }
+        // Spread over the week until demand's worked out again. The short week at the end of a month
+        // keeps the same pace, so growth doesn't rush then.
+        val days = Balance.DEMAND_DAYS
+        for (z in 1 until Zone.COUNT) daily[z] = (abs(quota[z]) + days - 1) / days
     }
 
     /** What's holding the town back, worst first, worked out each week. */
@@ -9646,6 +9699,11 @@ class City(
         for (b in shrunk) w.int(b.id)
         // Since version 54: last month's trip sample, for the map.
         traffic.writeSample(w)
+        // Since version 55: each zone's growth a day.
+        for (z in 1 until Zone.COUNT) w.int(daily[z])
+        // Lots cleared lately and their days left.
+        w.count(rubbleLots.size)
+        for (i in rubbleLots.sorted()) { w.int(i); w.int(map.rubble[i].toInt()) }
     }
 
     companion object {
@@ -10044,6 +10102,13 @@ class City(
                                 repeat(r.count()) { c.buildings[r.int()]?.shrunkShort = true }
                             }
                             if (version >= 54) c.traffic.readSample(r)
+                            if (version >= 55) for (z in 1 until Zone.COUNT) c.daily[z] = r.int()
+                            if (version >= 55) repeat(r.count()) {
+                                val i = r.int()
+                                if (i !in 0 until c.map.size) throw SaveError("rubble off the map")
+                                c.map.rubble[i] = r.int().toByte()
+                                c.rubbleLots += i
+                            }
                         }
                     }
                 } else {

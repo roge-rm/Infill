@@ -300,6 +300,9 @@ class CityMap(val width: Int, val height: Int) {
     /** A building going up: 0 when it stands, 1 while the ground's dug, 2 once the frame's up. Follows from the buildings. */
     val site = ByteArray(size)
 
+    /** Days left on a cleared lot where a building came down, 0 for none. Drawn as a dug site on empty land. */
+    val rubble = ByteArray(size)
+
     /** Pollution, 0 to 255, worked out each month. Not saved; it follows from the buildings. */
     val pollution = ByteArray(size)
 

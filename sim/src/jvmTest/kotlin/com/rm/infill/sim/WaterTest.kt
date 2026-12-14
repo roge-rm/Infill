@@ -137,6 +137,17 @@ class WaterTest {
         return c
     }
 
+    /** The foulest water next to the pumping station, as its supply reads it. */
+    private fun City.intakeFoul(): Int {
+        val b = buildingAt(59, 26)!!
+        var foul = 0
+        for (y in b.y - 1..b.y + b.type.height) for (x in b.x - 1..b.x + b.type.width) {
+            val i = map.index(x, y)
+            if (map.terrain[i] == Terrain.WATER) foul = maxOf(foul, map.foul[i].toInt() and 0xff)
+        }
+        return foul
+    }
+
     private fun City.upper(): Int = (0 until map.size).mapNotNull { building(map.building[it]) }.distinctBy { it.id }.count { it.type.stage >= 3 }
 
     @Test
@@ -153,9 +164,11 @@ class WaterTest {
         // Just below the pumps: the river's foul from there down, and the pumps draw clean water.
         val below = town(water = true, outfallNear = true)
         assertTrue((below.map.foul[below.i(61, 34)].toInt() and 0xff) > 0, "the river below the outfall is clean")
-        assertEquals(Balance.PUMP_SUPPLY, below.stats.waterSupply, "the pumps upstream")
+        // Supply also dips in a summer drought, so the water at the intake is what's checked.
+        assertEquals(0, below.intakeFoul(), "the pumps upstream")
         // Above them: they draw what comes down the river, and supply less.
         val above = town(water = true, outfallAbove = true)
+        assertTrue(above.intakeFoul() > 0, "the water at the pumps is clean")
         assertTrue(above.stats.waterSupply < Balance.PUMP_SUPPLY, "supply ${above.stats.waterSupply}")
     }
 

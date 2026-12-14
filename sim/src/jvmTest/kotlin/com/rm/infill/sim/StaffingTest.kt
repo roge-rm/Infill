@@ -152,9 +152,10 @@ class StaffingTest {
         assertTrue(counts.isNotEmpty())
         val back = SaveGame.read(SaveGame.write(c))
         assertEquals(counts, back.allBuildings.filter { it.understaffed > 0 }.associate { it.id to it.understaffed })
-        c.months(1)
-        back.months(1)
-        assertTrue(SaveGame.write(c).contentEquals(SaveGame.write(back)), "saves differ after a month")
+        // Two months: the first month's trip sample, for the map only, has legs from before the save that aren't saved.
+        c.months(2)
+        back.months(2)
+        assertTrue(SaveGame.write(c).contentEquals(SaveGame.write(back)), "saves differ after two months")
     }
 
     @Test
@@ -162,7 +163,11 @@ class StaffingTest {
         val c = islandTown()
         val m = c.map
         c.months(36)
-        val grown = c.allBuildings.filter { it.type.zone == Zone.INDUSTRIAL && it.underway == 0 && it.type.previous != null }
+        // Works come and go a rung with their staff; wait for some past the first.
+        fun grown() = c.allBuildings.filter { it.type.zone == Zone.INDUSTRIAL && it.underway == 0 && it.type.previous != null }
+        var wait = 0
+        while (grown().isEmpty() && wait++ < 24) c.months(1)
+        val grown = grown()
         assertTrue(grown.isNotEmpty(), "no works past the first rung")
         // Shut the bridge till some come down a rung for want of staff.
         val bridge = intArrayOf(m.index(30, 30), m.index(31, 30), m.index(32, 30))
@@ -206,11 +211,14 @@ class StaffingTest {
         for (b in work) { b.shrunkShort = true; b.understaffed = 0 }
         val sizes = work.associate { it.id to it.type }
         var grewShort = 0
+        // Those staffed in any month lose the mark, so only those short all along are checked for it.
+        val wasStaffed = HashSet<Int>()
         repeat(3) {
             c.months(1)
             for (b in c.allBuildings) if (b.id in sizes && b.type != sizes[b.id] && b.shrunkShort) grewShort++
+            for (b in c.allBuildings) if (b.id in sizes && c.staffShareOf(b) >= Balance.STAFF_LOW) wasStaffed += b.id
         }
-        val short = c.allBuildings.filter { it.id in sizes && c.staffShareOf(it) < Balance.STAFF_LOW }
+        val short = c.allBuildings.filter { it.id in sizes && it.id !in wasStaffed }
         val staffed = c.allBuildings.filter { it.id in sizes && c.staffShareOf(it) >= Balance.STAFF_LOW }
         println("held back: ${short.size} short, ${staffed.size} staffed, $grewShort grew while short")
         assertTrue(short.isNotEmpty() && staffed.isNotEmpty())

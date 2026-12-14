@@ -1543,4 +1543,7 @@ object Balance {
 
     /** How long a building stands before it's pulled down for something bigger. */
     const val REBUILD_DAYS = 180
+
+    /** Days a lot lies cleared after a building comes down or burns out, before the town builds on it again. */
+    const val RUBBLE_DAYS = 7
 }

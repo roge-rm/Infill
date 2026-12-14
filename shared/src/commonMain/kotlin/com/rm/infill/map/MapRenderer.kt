@@ -655,6 +655,10 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
                 val treeBase = if (map.grimeLevel(i) == 3 && r.look != Atlas.SNOW) Atlas.BARE * Atlas.PER_LOOK else base
                 surface.blend(treeBase + treeSprite(tx, ty), (tx - x0) * s, (ty - y0) * s)
             } else {
+                // A lot cleared lately shows as dug ground until the town builds on it.
+                if (map.rubble[i].toInt() != 0 && map.terrain[i] != Terrain.WATER && map.road[i] == Road.NONE && map.rail[i] == Rail.NONE) {
+                    surface.blend(base + Atlas.SITE_SMALL, (tx - x0) * s, (ty - y0) * s)
+                }
                 if (map.streetTrees[i].toInt() != 0) surface.blend(base + Atlas.STREET_TREES, (tx - x0) * s, (ty - y0) * s)
                 // Cable underground isn't seen from above. A phone line shares the power poles where there are any.
                 if (map.power[i] != Power.NONE && !map.cable(i)) surface.blend(base + lineSprite(tx, ty), (tx - x0) * s, (ty - y0) * s)

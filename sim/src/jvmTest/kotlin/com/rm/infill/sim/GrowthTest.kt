@@ -46,6 +46,25 @@ class GrowthTest {
         }
     }
 
+    /** The room started going up on each day of the month, over five years: no day far busier than the rest. */
+    @Test
+    fun growthIsSpreadOverTheMonth() {
+        val c = town()
+        val seen = HashSet<Pair<Int, BuildingType>>()
+        val byDay = IntArray(32)
+        repeat(5 * 365) {
+            val day = c.day
+            c.tick()
+            for (b in c.all()) {
+                if (b.underway > 0 && seen.add(b.id to b.type)) byDay[day] += b.type.capacity
+            }
+        }
+        val days = byDay.drop(1)
+        val mean = days.sum() / days.size
+        assertTrue(mean > 30, "only $mean a day")
+        assertTrue(days.max() < mean * 12 / 5, "busiest day ${days.max()} against $mean on average: $days")
+    }
+
     @Test
     fun withoutPowerNothingGetsPastStageOne() {
         val c = town(power = false)
