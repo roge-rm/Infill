@@ -26,6 +26,8 @@ Un bouton ouvre son plateau : des onglets pour les outils qui le partagent, une
 
 Avec un outil choisi, un doigt construit et deux doigts déplacent et zooment la carte. Les tracés comme les routes, les voies ferrées et les conduites se glissent, et vont dans un sens puis dans l'autre. Les bâtiments se placent là où vous levez le doigt. Pendant que vous glissez, la taille et le coût s'affichent à côté, comme 10×5 pour une zone ou 24 cases pour un tracé. Un bâtiment peut aller sur un terrain zoné où rien n'est encore construit, et le zonage dessous disparaît.
 
+Un geste rapide laisse la carte filer après que vous la lâchez, et toucher la carte l'arrête. Quand vous lâchez un pincement près d'une taille où les tuiles sont les plus nettes, le zoom s'y pose.
+
 <!-- desktop: Le bouton gauche de la souris utilise l'outil. Le bouton droit ou du milieu déplace toujours la carte, et la molette zoome autour du pointeur. Avant de cliquer, le pointeur montre tout ce que l'outil pose. -->
 
 ## Inspecter

@@ -26,6 +26,8 @@ A button opens its tray: tabs for the tools that share it, a line naming what's 
 
 With a tool picked, one finger builds and two fingers move and zoom the map. Lines like roads, track and pipes are dragged, and go along one way then the other. Buildings go where you lift your finger. While you drag, the size and the cost show beside it, as 10×5 for an area or 24 tiles for a line. A building can go on zoned land with nothing built on it yet, and the zone under it goes.
 
+A quick flick carries the map on after you let go, and a tap stops it. When you let go of a pinch close to a size where the tiles are sharpest, the zoom settles on it.
+
 <!-- desktop: The left mouse button uses the tool. The right or middle button always moves the map, and the wheel zooms around the pointer. Before you click, the pointer shows the whole of what the tool puts down. -->
 
 ## Inspect

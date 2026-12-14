@@ -1406,6 +1406,8 @@ private fun GameScreen(
                 if (KeyAction.PanRight in keys.held) dx -= step
                 if (dx != 0f || dy != 0f) camera.panBy(dx, dy)
                 val centre = Offset(viewSize.width / 2f, viewSize.height / 2f)
+                // A zoom key or button stops a fling or a glide first.
+                if (KeyAction.ZoomIn in keys.held || KeyAction.ZoomOut in keys.held) camera.stop()
                 if (KeyAction.ZoomIn in keys.held) camera.zoomBy(1f + KEY_ZOOM * seconds, centre, viewSize)
                 if (KeyAction.ZoomOut in keys.held) camera.zoomBy(1f / (1f + KEY_ZOOM * seconds), centre, viewSize)
                 // A cursor key held down: after a moment, a tile at a time and quicker.

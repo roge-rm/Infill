@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -61,7 +62,14 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
      * A baked chunk: the map, on High what stands above its own tiles, drawn
      * over what moves, and at night the lit windows, drawn over the dark.
      */
-    class Baked(val image: ImageBitmap, val roofs: ImageBitmap?, val lights: ImageBitmap? = null)
+    class Baked(
+        val image: ImageBitmap,
+        val roofs: ImageBitmap?,
+        val lights: ImageBitmap? = null,
+        /** Open water and leafy trees in the chunk at the closest level, as rectangles of tiles for [drawLife]. */
+        val water: IntArray = NO_RECTS,
+        val trees: IntArray = NO_RECTS,
+    )
 
     /** Whether the buildings' upper parts are baked apart, to go over what moves: on High. */
     val exact = graphics.level == GraphicsLevel.High
@@ -195,6 +203,10 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
     private val chunksX = (map.width + CHUNK - 1) / CHUNK
     private val chunksY = (map.height + CHUNK - 1) / CHUNK
 
+    /** The last chunk across and down. */
+    val lastChunkX get() = chunksX - 1
+    val lastChunkY get() = chunksY - 1
+
     /** How many times each chunk has changed. A bitmap baked at an older count is out of date. */
     private val versions = IntArray(chunksX * chunksY)
 
@@ -209,7 +221,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
     fun plumes(cx: Int, cy: Int): IntArray = plumes[cy * chunksX + cx] ?: NO_PLUMES
 
     /** The atlas level for a zoom, never sharper than [Graphics.sharpest] allows. */
-    fun levelFor(tilePx: Float): Int = THRESHOLDS.indexOfFirst { tilePx >= it }.coerceAtLeast(graphics.sharpest)
+    fun levelFor(tilePx: Float): Int = levelFor(tilePx, graphics.sharpest)
 
     /**
      * The sun step a level is baked with, or -1 for no shadows. The coarsest
@@ -651,7 +663,12 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         }
         surface.raiseAbove(BakeSurface.NO_ROOFS)
         r.plumes = stacks.toIntArray()
-        val day = Baked(surface.finish(), surface.finishRoofs())
+        val life = level == 0 && graphics.life
+        val day = Baked(
+            surface.finish(), surface.finishRoofs(),
+            water = if (life) tileRects(x0, y0, x1, y1) { x, y -> openWater(x, y) } else NO_RECTS,
+            trees = if (life) tileRects(x0, y0, x1, y1) { x, y -> leafy(x, y) } else NO_RECTS,
+        )
         return if (r.lights >= 0) bakeLights(r, day) else day
     }
 
@@ -707,7 +724,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
             }
         }
         r.plumes = stacks.toIntArray()
-        return Baked(reuse.image, reuse.roofs, surface.finishLights(m))
+        return Baked(reuse.image, reuse.roofs, surface.finishLights(m), reuse.water, reuse.trees)
     }
 
     /**
@@ -803,6 +820,34 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
     }
 
     private fun land(x: Int, y: Int) = map.inside(x, y) && map.terrainAt(x, y) != Terrain.WATER
+
+    /** Water with water all round, nothing on it and nothing below reaching up over it, for the shimmer. */
+    private fun openWater(x: Int, y: Int): Boolean {
+        val i = map.index(x, y)
+        if (map.terrain[i] != Terrain.WATER || map.building[i] != 0 || map.road[i] != Road.NONE || map.rail[i] != Rail.NONE) return false
+        if (map.bridge[i].toInt() != 0) return false
+        for (dy in -1..1) for (dx in -1..1) if (land(x + dx, y + dy)) return false
+        return clearBelow(x, y)
+    }
+
+    /** Trees in leaf with nothing below reaching up over them, for the leaves moving. */
+    private fun leafy(x: Int, y: Int): Boolean {
+        val i = map.index(x, y)
+        if (map.terrain[i] != Terrain.TREES || map.buildingType[i].toInt() != 0 || map.grimeLevel(i) == 3) return false
+        return clearBelow(x, y, trees = false)
+    }
+
+    /** No sprite in the rows below that could reach up onto tile [x], [y]; trees below count unless [trees] is false. */
+    private fun clearBelow(x: Int, y: Int, trees: Boolean = true): Boolean {
+        for (k in 1..SPRITE_ROWS) {
+            if (!map.inside(x, y + k)) return true
+            val j = map.index(x, y + k)
+            if (map.buildingType[j].toInt() != 0 || map.streetTrees[j].toInt() != 0) return false
+            if (trees && map.terrain[j] == Terrain.TREES) return false
+            if (map.power[j] != Power.NONE && !map.cable(j) || map.phone[j].toInt() != 0 && !map.duct(j)) return false
+        }
+        return true
+    }
 
     /**
      * The look-free sprite that stands on a tile and casts a shadow: a tree, a
@@ -1691,6 +1736,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         private const val ARROW_EVERY = 3
 
         private val NO_PLUMES = IntArray(0)
+        val NO_RECTS = IntArray(0)
 
         /** Bakes of a chunk dropped in a row, as the map changed under them, before one's kept anyway. */
         private const val MOST_DROPS = 3
@@ -1707,6 +1753,44 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
 
         /** The tile size on screen, in pixels, at which each level takes over. */
         private val THRESHOLDS = floatArrayOf(24f, 12f, 0f)
+
+        /** The atlas level for a zoom of [tilePx], never sharper than [sharpest]. */
+        fun levelFor(tilePx: Float, sharpest: Int): Int = THRESHOLDS.indexOfFirst { tilePx >= it }.coerceAtLeast(sharpest)
+
+        /**
+         * The nearest zoom, in log terms, at which a level's art is drawn at a
+         * whole number of screen pixels to its pixel, between [least] and
+         * [most]; [tilePx] itself if there's none within [CRISP_NEAR] of it,
+         * so a pinch isn't undone. Under the coarsest
+         * level's own size it's drawn smaller and filtered anyway, so it stays.
+         */
+        fun crispZoom(tilePx: Float, sharpest: Int, least: Float, most: Float): Float {
+            if (tilePx < (TILE shr (LEVELS - 1)) * CRISP_BELOW) return tilePx
+            var best = tilePx
+            var bestOff = ln(CRISP_NEAR)
+            for (level in sharpest until LEVELS) {
+                val art = TILE shr level
+                var n = 1
+                while (art * n <= most) {
+                    val c = (art * n).toFloat()
+                    if (c >= least && levelFor(c, sharpest) == level) {
+                        val off = abs(ln(c / tilePx))
+                        if (off <= bestOff) {
+                            bestOff = off
+                            best = c
+                        }
+                    }
+                    n++
+                }
+            }
+            return best
+        }
+
+        /** A pinch is eased to a crisp zoom only this close to it, as a ratio. */
+        private const val CRISP_NEAR = 1.12f
+
+        /** Below this share of the coarsest art's size a pinch isn't eased to a crisp zoom. */
+        private const val CRISP_BELOW = 0.75f
 
         /** Start baking the sharper level at this share of the way to its threshold. */
         private const val NEAR_SHARPER = 0.75f

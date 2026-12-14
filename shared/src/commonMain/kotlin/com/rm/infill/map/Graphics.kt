@@ -53,6 +53,9 @@ class Graphics(val level: GraphicsLevel) {
         GraphicsLevel.High -> 7
     }
 
+    /** Water shimmering and leaves moving at the closest zoom. */
+    val life = level != GraphicsLevel.Low
+
     /** The sharpest atlas used: 0 is 32 px a tile, 1 is 16. */
     val sharpest = if (level == GraphicsLevel.Low) 1 else 0
 

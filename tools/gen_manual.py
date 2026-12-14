@@ -118,6 +118,8 @@ DESKTOP_SENTENCES_FR = {
         'Avec un outil choisi, le bouton gauche de la souris construit.',
     'Les bâtiments se placent là où vous levez le doigt.':
         'Les bâtiments se placent là où vous relâchez le bouton.',
+    "Un geste rapide laisse la carte filer après que vous la lâchez, et toucher la carte l'arrête.":
+        "Un geste rapide laisse la carte filer après que vous la lâchez, et un clic l'arrête.",
     "Avec **Inspecter**, un doigt déplace la carte et toucher ouvre une fiche sur ce qui s'y trouve\xa0:":
         "Avec **Inspecter**, glisser déplace la carte et un clic ouvre une fiche sur ce qui s'y trouve\xa0:",
 }

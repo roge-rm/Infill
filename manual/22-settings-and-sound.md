@@ -5,7 +5,7 @@
 
 ## Display
 
-- **Graphics**: **Low** leaves out shadows, weather, the drifting cloud shadows and fog banks, vehicles, trains, ships, planes and smoke from stacks, and uses coarser tile art. **Medium** has fixed shadows, the clouds and some of the rest. **High** has it all, with shadows that follow the sun, held still at 10× and 30× when the days go by too fast for them, and traffic that passes behind the buildings to the pixel. It takes more memory, so the game picks the level that suits your phone until you choose one.
+- **Graphics**: **Low** leaves out shadows, weather, the drifting cloud shadows and fog banks, vehicles, trains, ships, planes and smoke from stacks, the water's shimmer and the leaves moving close in, and uses coarser tile art. **Medium** has fixed shadows, the clouds and some of the rest. **High** has it all, with shadows that follow the sun, held still at 10× and 30× when the days go by too fast for them, and traffic that passes behind the buildings to the pixel. It takes more memory, so the game picks the level that suits your phone until you choose one.
 - **Theme**: **Auto**, **Light** or **Dark**.
 - **Tools on their side**: where the toolbar goes when it runs down the side of the screen, away from the camera or always on the left or right.
 - **Size of controls and text**: from 100% to 130%.

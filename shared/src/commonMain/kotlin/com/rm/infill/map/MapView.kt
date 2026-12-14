@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import com.rm.infill.platform.platform
 import com.rm.infill.sim.Specs
@@ -50,6 +51,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
@@ -136,6 +138,8 @@ fun MapView(
     var redraw by remember { mutableIntStateOf(0) }
     var hoverX by remember { mutableIntStateOf(-1) }
     var hoverY by remember { mutableIntStateOf(-1) }
+    // Where the mouse is over the map, x then y, or -1 when it isn't, for the tile under it as the view moves.
+    val mouseAt = remember { floatArrayOf(-1f, -1f) }
     // The building or whatever the tool puts down, its whole footprint, under the mouse or else the keyboard's cursor.
     val pointX = if (hoverX >= 0) hoverX else cursor?.first ?: -1
     val pointY = if (hoverX >= 0) hoverY else cursor?.second ?: -1
@@ -143,6 +147,7 @@ fun MapView(
         if (preview == null && gestures.toolActive && pointX >= 0) placeAt?.invoke(pointX, pointY) else null
     }
     val g by rememberUpdatedState(gestures)
+    val sharpestNow by rememberUpdatedState(graphics.sharpest)
     // Made away from the screen's thread, so loading a town doesn't wait on them; no clouds until then.
     val clouds by produceState<CloudTextures?>(null) { value = withContext(Dispatchers.Default) { CloudTextures.make() } }
 
@@ -171,6 +176,10 @@ fun MapView(
     val fadeLayer = remember { FadeLayer() }
     val overlayLayer = remember { FadeLayer() }
     val linger = remember { Linger() }
+    val levelFade = remember(renderer) { LevelFade() }
+    val life = remember(renderer) { if (graphics.life) MapLife() else null }
+    // Whether the last frame drew the water and leaves moving, so the map keeps redrawing for them while the game runs.
+    var lifeShown by remember { mutableStateOf(false) }
     val nightLights = remember(renderer) { renderer?.let { NightLights(it) } }
     // The month the renderer last took how staffed work is.
     val staffMonth = remember(renderer) { IntArray(1) { -1 } }
@@ -203,7 +212,7 @@ fun MapView(
     var plumesShown by remember { mutableStateOf(false) }
     // What travels moves only while the game runs; rain, snow, fires and smoke move while it's paused too.
     val travels = running && (traffic || trains || ships || ferries || planes || weather.moving && graphics.cloudShadows)
-    val animate = travels || fires || plumesShown || settling || weather.moving && graphics.particles > 0f
+    val animate = travels || fires || plumesShown || settling || weather.moving && graphics.particles > 0f || running && lifeShown
     // Worked out through the town's traffic, which the sim changes as it goes: only when the town's free,
     // keeping the last lot meanwhile.
     val lastFocus = remember { arrayOfNulls<IntArray>(1) }
@@ -315,6 +324,19 @@ fun MapView(
         }
     }
 
+    // A fling, an eased zoom or a glide moves the camera on each frame while there's one.
+    LaunchedEffect(camera) {
+        while (true) {
+            snapshotFlow { camera.moving }.first { it }
+            var last = withFrameNanos { it }
+            while (camera.moving) {
+                val now = withFrameNanos { it }
+                camera.step(min((now - last) / 1e9f, MOST_FRAME))
+                last = now
+            }
+        }
+    }
+
     // The town's sound, from where the camera is, a few times a second. What
     // makes sound is looked over again when the town changes, at most every
     // couple of seconds; the trains are placed where they're drawn.
@@ -403,16 +425,28 @@ fun MapView(
                         PointerEventType.Scroll -> {
                             // In notches, however the platform counts them; a hard flick zooms a few steps, never the whole way.
                             val notches = (change.scrollDelta.y / platform.scrollPerNotch).coerceIn(-WHEEL_MOST, WHEEL_MOST)
-                            if (notches != 0f) camera.zoomBy(WHEEL_STEP.pow(-notches), change.position, view())
+                            if (notches != 0f) camera.zoomToward(WHEEL_STEP.pow(-notches), change.position, view())
                             change.consume()
                         }
                         PointerEventType.Move -> if (change.type == PointerType.Mouse && !change.pressed) {
                             val (x, y) = tileAt(change.position)
                             hoverX = x
                             hoverY = y
+                            mouseAt[0] = change.position.x
+                            mouseAt[1] = change.position.y
                         }
-                        PointerEventType.Exit -> hoverX = -1
-                        PointerEventType.Press -> gesture(event, camera, ::view, ::tileAt, { g })
+                        PointerEventType.Exit -> {
+                            hoverX = -1
+                            mouseAt[0] = -1f
+                        }
+                        PointerEventType.Press -> {
+                            // A new touch or click stops a fling or a glide where it is, and does nothing else unless it moves on.
+                            val stopping = camera.moving
+                            camera.stop()
+                            gesture(event, camera, ::view, ::tileAt, { g }, stopping) {
+                                MapRenderer.crispZoom(it, sharpestNow, camera.minTilePx, camera.maxTilePx)
+                            }
+                        }
                         else -> {}
                     }
                 }
@@ -423,6 +457,15 @@ fun MapView(
         game.revision // and when the city changes.
         viewBox[0] = size.width
         viewBox[1] = size.height
+        camera.view = size
+        // The tile under the mouse, kept up as the view moves under it.
+        if (hoverX >= 0 && mouseAt[0] >= 0f) {
+            val t = camera.screenToTile(Offset(mouseAt[0], mouseAt[1]), size)
+            val x = floor(t.x).toInt().coerceIn(0, map.width - 1)
+            val y = floor(t.y).toInt().coerceIn(0, map.height - 1)
+            if (x != hoverX) hoverX = x
+            if (y != hoverY) hoverY = y
+        }
         drawRect(page)
         if (renderer == null) return@Canvas
         // A tool let go: its preview stays until what it built is baked, so the map doesn't blink between them.
@@ -448,6 +491,10 @@ fun MapView(
             }
         }
         val level = renderer.levelFor(camera.tilePx)
+        // A change of level fades in over the old one once the new one is all baked.
+        levelFade.update(level, renderer.settled, realTime)
+        val levelT = levelFade.progress(realTime)
+        val levelFrom = levelFade.from
         val chunk = MapRenderer.CHUNK
         val topLeft = camera.screenToTile(Offset.Zero, size)
         val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
@@ -465,7 +512,7 @@ fun MapView(
         if (linger.editing && (renderer.settled || realTime - linger.editSince >= LINGER_MOST)) linger.editing = false
         val easing = weatherEase.update(weather, realTime)
         val overlayFading = overlayFade.progress(realTime) < 1f
-        val busy = renderer.busy || easing || overlayFading || linger.preview != null || linger.editing
+        val busy = renderer.busy || easing || overlayFading || linger.preview != null || linger.editing || levelT < 1f
         if (busy != settling) settling = busy
         // What moves on the roads and track goes on a layer of its own, so it can sit in the shadows and go behind buildings.
         val layer = moving ?: return@Canvas
@@ -505,17 +552,21 @@ fun MapView(
                         roofs -> under?.roofs
                         else -> under?.image
                     }
+                    // The level before, under the map while this one fades in over it.
+                    val lower = if (lights || roofs || levelT >= 1f || levelFrom < 0) null else renderer.baked(cx, cy, levelFrom)?.image
+                    val m = if (lower != null && lower !== now) levelT else 1f
+                    if (m < 1f) putChunk(lower, dst, dstSize, 1f)
                     when {
                         lights && !fading -> putChunk(now, dst, dstSize, glow)
                         // Lights alone changing leave the map and roofs the same bitmaps.
-                        under == null || old === now -> putChunk(now, dst, dstSize, 1f)
+                        under == null || old === now -> putChunk(now, dst, dstSize, m)
                         layered -> {
                             putChunk(old, dst, dstSize, 1f - fade)
                             putChunk(now, dst, dstSize, fade, BlendMode.Plus)
                         }
                         else -> {
-                            putChunk(old, dst, dstSize, 1f)
-                            putChunk(now, dst, dstSize, fade)
+                            putChunk(old, dst, dstSize, m)
+                            putChunk(now, dst, dstSize, fade * m)
                         }
                     }
                 }
@@ -523,6 +574,10 @@ fun MapView(
             if (layered) fadeLayer.end(this)
         }
         chunks(roofs = false)
+        // Water shimmering and leaves moving, over the closest level only.
+        val lifeNow = life != null && level == 0 && levelT >= 1f
+        val lifeDrawn = lifeNow && life.draw(this, renderer, camera, cx0, cy0, cx1, cy1, look, realTime)
+        if (lifeDrawn != lifeShown) lifeShown = lifeDrawn
         drawNeighbours(game.city.neighbours, map, camera, atlas, look)
         drawFloods(map, camera)
         drawWorks(map, camera)
@@ -607,37 +662,84 @@ private suspend fun AwaitPointerEventScope.gesture(
     view: () -> Size,
     tileAt: (Offset) -> Pair<Int, Int>,
     gestures: () -> MapGestures,
+    /** The press stopped the view moving, so it's no tap and only uses a tool if it goes on to move. */
+    stopping: Boolean,
+    /** The nearest crisp zoom to a zoom, for easing to once a pinch ends. */
+    crisp: (Float) -> Float,
 ) {
     val start = first.changes.first()
+    // How far the view's been panned, for the speed it's let go at.
+    val tracker = VelocityTracker()
+    var panX = 0f
+    var panY = 0f
+    var pinched = false
+    var zoomed = 1f
+    var centre = start.position
+    var lastTime = start.uptimeMillis
+    tracker.addPosition(lastTime, Offset.Zero)
     val panButton = first.buttons.isSecondaryPressed || first.buttons.isTertiaryPressed
     var tool = gestures().toolActive && !panButton
     var moved = false
-    if (tool) tileAt(start.position).let { (x, y) -> gestures().onToolDown(x, y) }
+    // Whether the tool has been told of the press, at once or once a press that stopped the view moves.
+    var down = tool && !stopping
+    if (down) tileAt(start.position).let { (x, y) -> gestures().onToolDown(x, y) }
     start.consume()
     while (true) {
         val event = awaitPointerEvent()
         val pressed = event.changes.filter { it.pressed }
+        lastTime = event.changes.maxOf { it.uptimeMillis }
         if (pressed.isEmpty()) break
         if (pressed.size >= 2 && tool) {
-            gestures().onToolCancel()
+            if (down) gestures().onToolCancel()
             tool = false
+            down = false
             moved = true
         }
         val lead = pressed.first()
         if ((lead.position - start.position).getDistance() > viewConfiguration.touchSlop) moved = true
+        if (tool && !down && moved) {
+            down = true
+            tileAt(start.position).let { (x, y) -> gestures().onToolDown(x, y) }
+        }
         if (tool) {
-            tileAt(lead.position).let { (x, y) -> gestures().onToolMove(x, y) }
+            if (down) tileAt(lead.position).let { (x, y) -> gestures().onToolMove(x, y) }
         } else {
-            camera.panBy(event.calculatePan().x, event.calculatePan().y)
+            val pan = event.calculatePan()
+            camera.panBy(pan.x, pan.y)
+            panX += pan.x
+            panY += pan.y
+            tracker.addPosition(lastTime, Offset(panX, panY))
             val zoom = event.calculateZoom()
             val centroid = event.calculateCentroid()
-            if (zoom != 1f && centroid.isSpecified) camera.zoomBy(zoom, centroid, view())
+            if (zoom != 1f && centroid.isSpecified) {
+                camera.zoomBy(zoom, centroid, view())
+                // A two-finger pan wobbles the zoom a little; past this it's a pinch.
+                zoomed *= zoom
+                if (zoomed > PINCH_LEAST || zoomed < 1f / PINCH_LEAST) pinched = true
+                centre = centroid
+            }
         }
         event.changes.forEach { it.consume() }
     }
-    if (tool) gestures().onToolUp()
-    else if (!moved && !panButton) tileAt(start.position).let { (x, y) -> gestures().onTap(x, y) }
+    if (!tool && moved) {
+        if (pinched) {
+            camera.easeZoomTo(crisp(camera.tilePx), centre, view())
+        } else {
+            // Where it was let go too, so a drag held still before letting go doesn't fling.
+            tracker.addPosition(lastTime, Offset(panX, panY))
+            val v = tracker.calculateVelocity()
+            camera.fling(v.x, v.y)
+        }
+    }
+    if (tool) {
+        if (down) gestures().onToolUp()
+    } else if (!moved && !panButton && !stopping) {
+        tileAt(start.position).let { (x, y) -> gestures().onTap(x, y) }
+    }
 }
+
+/** A pinch zooming by less than this share either way, in all, is taken for a pan. */
+private const val PINCH_LEAST = 1.02f
 
 /** Each notch of the wheel zooms by this much. */
 private const val WHEEL_STEP = 1.15f
@@ -654,7 +756,9 @@ private const val NEAR_TILE_DP = 64f
 /** One chunk's bitmap, stretched to whole pixels at [dst]. */
 private fun DrawScope.putChunk(image: ImageBitmap?, dst: IntOffset, dstSize: IntSize, alpha: Float, blend: BlendMode = BlendMode.SrcOver) {
     if (image == null || alpha <= 0f) return
-    drawImage(image, IntOffset.Zero, IntSize(image.width, image.height), dst, dstSize, alpha, blendMode = blend, filterQuality = FilterQuality.None)
+    // Filtered when drawn smaller than baked, so the art doesn't lose whole rows of pixels; sharp otherwise.
+    val filter = if (dstSize.width < image.width) FilterQuality.Low else FilterQuality.None
+    drawImage(image, IntOffset.Zero, IntSize(image.width, image.height), dst, dstSize, alpha, blendMode = blend, filterQuality = filter)
 }
 
 /** The longest a tool's preview stays after it's let go, waiting on what it built, in real seconds. */
@@ -663,6 +767,44 @@ private const val LINGER_MOST = 1.5
 /** Real seconds a data view takes to fade in or out, or into its next picture, and the least time between pictures. */
 private const val OVERLAY_FADE = 0.4
 private const val OVERLAY_EVERY_MS = 500L
+
+/**
+ * The atlas level shown, and the one before while it fades in over it. The
+ * fade waits while the new level is still baking, up to [LEVEL_WAIT_MOST].
+ */
+internal class LevelFade {
+    var shown = -1
+        private set
+    var from = -1
+        private set
+    private var since = 0.0
+    private var switched = 0.0
+
+    fun update(level: Int, ready: Boolean, now: Double) {
+        if (shown < 0) {
+            shown = level
+        } else if (level != shown) {
+            // Mid-fade, the one more on screen is the one faded from.
+            if (from < 0 || progress(now) >= 0.5f) from = shown
+            shown = level
+            since = now
+            switched = now
+            if (from == shown) from = -1
+        }
+        if (from >= 0 && !ready && now - switched < LEVEL_WAIT_MOST) since = now
+    }
+
+    fun progress(now: Double): Float {
+        if (from < 0) return 1f
+        val t = ((now - since) / LEVEL_FADE).toFloat().coerceIn(0f, 1f)
+        if (t >= 1f) from = -1
+        return t
+    }
+}
+
+/** Real seconds a change of level takes to fade in, and the longest it waits for the new one to bake. */
+internal const val LEVEL_FADE = 0.2
+internal const val LEVEL_WAIT_MOST = 1.0
 
 /** A tool's preview kept on after it's let go, until what it built is baked; [took] once the changes have been taken since. */
 private class Linger {
