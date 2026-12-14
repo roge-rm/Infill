@@ -2210,6 +2210,7 @@ class City(
         traffic.cycling = cyclingShare()
         traffic.carCycling = carCycling()
         if (networksDirty) updateNetworks()
+        if (anyPipes && sourcesChanged()) updateWater()
         for (b in buildings.values) b.age++
         burnDay()
         rubbleDay()
@@ -6130,6 +6131,7 @@ class City(
             stats.waterOut = 0
             waterDry = 0
             sewage.clear()
+            sourcesNow = 0
             return
         }
         val all = buildings.values.toList()
@@ -6177,12 +6179,15 @@ class City(
         val net = components(waterPipes)
         val supply = HashMap<Int, Int>()
         var total = 0
+        sourcesNow = 0
         for (b in all) {
             if (!b.type.waterSource) continue
+            val s = sourceSupply(b)
+            if (sourcesNow == sources.size) sources = sources.copyOf(sources.size * 2 + 4)
+            sources[sourcesNow++] = s
             var n = -1
             forPipesNear(b, waterPipes) { i -> if (n < 0) n = net[i] }
             if (n < 0) continue
-            val s = sourceSupply(b)
             supply[n] = (supply[n] ?: 0) + s
             total += s
         }
@@ -6258,6 +6263,21 @@ class City(
             // Works clean what they can; broken down, they let it all through.
             for (b in list) sewage[m.index(b.x, b.y)] = if (b.outage > 0) each else each * b.type.fouls / 100
         }
+    }
+
+    /** What each source supplied, in building order, when the water was last worked out. Not saved: a load works it out again. */
+    private var sources = IntArray(0)
+    private var sourcesNow = 0
+
+    /** Whether a drought, foul water, a flood or an outage has changed what any source supplies since then. */
+    private fun sourcesChanged(): Boolean {
+        var k = 0
+        for (b in buildings.values) {
+            if (!b.type.waterSource) continue
+            if (k >= sourcesNow || sources[k] != sourceSupply(b)) return true
+            k++
+        }
+        return k != sourcesNow
     }
 
     /** What a source supplies: a pumping station less if its water is foul, a well field less if its ground is grimy. */

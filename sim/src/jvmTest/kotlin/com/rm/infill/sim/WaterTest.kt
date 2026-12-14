@@ -173,6 +173,23 @@ class WaterTest {
     }
 
     @Test
+    fun aDroughtCutsSupplyUntilItEnds() {
+        val c = city(river = 20)
+        c.put(BuildingType.PUMPING_STATION, 18, 10)
+        c.pipe(17, 11, 17, 14, acrossFirst = false)
+        c.tick()
+        assertEquals(Balance.PUMP_SUPPLY, c.stats.waterSupply)
+        // Set straight in, so nothing about the mains changes.
+        val drought = City::class.java.getDeclaredField("drought").apply { isAccessible = true }
+        drought.setInt(c, 100)
+        c.tick()
+        assertEquals(Balance.PUMP_SUPPLY * (100 - Balance.DROUGHT_CUT) / 100, c.stats.waterSupply)
+        drought.setInt(c, 0)
+        c.tick()
+        assertEquals(Balance.PUMP_SUPPLY, c.stats.waterSupply)
+    }
+
+    @Test
     fun riversRunOneWay() {
         val c = city(river = 20)
         assertTrue(c.flowAt(c.i(21, 40)) > c.flowAt(c.i(21, 10)), "downstream is further from where it comes in")
