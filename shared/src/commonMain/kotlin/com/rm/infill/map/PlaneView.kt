@@ -14,27 +14,32 @@ import com.rm.infill.sim.Building
  * and jets, at the bigger airports. Each one's shadow falls on the ground
  * below it, further off the higher it is.
  */
-internal fun DrawScope.drawPlanes(airports: List<Building>, camera: Camera, time: Float, jets: Boolean) {
+internal fun DrawScope.drawPlanes(airports: List<Building>, camera: Camera, time: Double, jets: Boolean) {
     val t = camera.tilePx
     if (airports.isEmpty() || t < MIN_PLANE_PX) return
-    for ((k, b) in airports.withIndex()) {
+    for (k in airports.indices) {
+        val b = airports[k]
         val tier = b.type.airTier
         val runwayY = b.y + RUNWAY_ROW * b.type.height
         val x0 = b.x.toFloat()
         val x1 = (b.x + b.type.width).toFloat()
         val span = t * SIZES[tier]
         val period = CYCLE / tier
-        val phase = ((time + k * 7.3f) % period + period) % period
+        val phase = (time + k * 7.3f).mod(period.toDouble()).toFloat()
         val u = phase / period
         // Half the time one comes in to land, half one goes out; between, the sky's clear.
-        val (x, height, _) = when {
+        val x: Float
+        val height: Float
+        when {
             u < 0.35f -> {
                 val v = u / 0.35f
-                Triple(x0 - APPROACH + (x1 - x0 + APPROACH) * ease(v) * 0.8f, (1 - v).coerceAtLeast(0f) * CLIMB, true)
+                x = x0 - APPROACH + (x1 - x0 + APPROACH) * ease(v) * 0.8f
+                height = (1 - v).coerceAtLeast(0f) * CLIMB
             }
             u in 0.5f..0.85f -> {
                 val v = (u - 0.5f) / 0.35f
-                Triple(x0 + (x1 - x0 + APPROACH) * v * v, (v - 0.4f).coerceAtLeast(0f) * CLIMB * 1.6f, false)
+                x = x0 + (x1 - x0 + APPROACH) * v * v
+                height = (v - 0.4f).coerceAtLeast(0f) * CLIMB * 1.6f
             }
             else -> continue
         }

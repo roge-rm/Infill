@@ -152,6 +152,9 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
     private val plumes = arrayOfNulls<IntArray>(chunksX * chunksY)
     private val plumeVersions = IntArray(chunksX * chunksY) { -1 }
 
+    /** Bakes dropped in a row by request key since the last one kept, as the map changed while they ran. */
+    private val drops = HashMap<Long, Int>()
+
     /** The buildings with stacks in a chunk, as pairs of map index and look-free sprite; empty until it's baked. */
     fun plumes(cx: Int, cy: Int): IntArray = plumes[cy * chunksX + cx] ?: NO_PLUMES
 
@@ -272,13 +275,24 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
     }
 
     /**
-     * Keeps a baked chunk. If the map changed while it was baking it's already
-     * out of date, but it still stands in until the next one is ready.
-     * True if the screen was waiting on it.
+     * Keeps a baked chunk. If the map changed while it was baking, it may
+     * show half of each, so it's dropped and baked again while an older one
+     * stands in; after [MOST_DROPS] in a row it's kept anyway, so a busy
+     * chunk still gets drawn. Out of date, it stands in until the next one's
+     * ready. True if the screen was waiting on it.
      */
     fun store(request: Request, image: Baked): Boolean {
         baking -= request.key
         val c = request.cy * chunksX + request.cx
+        if (request.version != versions[c] && cache[request.key] != null) {
+            val dropped = drops[request.key] ?: 0
+            if (dropped < MOST_DROPS) {
+                drops[request.key] = dropped + 1
+                // Drawn again if it's on screen, which asks for it again.
+                return request.key in onScreen
+            }
+        }
+        drops.remove(request.key)
         if (request.version >= plumeVersions[c]) {
             plumes[c] = request.plumes
             plumeVersions[c] = request.version
@@ -321,7 +335,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         val x1 = min(x0 + CHUNK, map.width)
         val y1 = min(y0 + CHUNK, map.height)
         val base = r.look * Atlas.PER_LOOK
-        shown.clear()
+        bakeShown.clear()
         val stacks = ArrayList<Int>()
 
         // The ground.
@@ -484,7 +498,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         val x1 = min(x0 + CHUNK, map.width)
         val y1 = min(y0 + CHUNK, map.height)
         val base = r.look * Atlas.PER_LOOK
-        shown.clear()
+        bakeShown.clear()
         val stacks = ArrayList<Int>()
         surface.beginLights()
         streetLamps(surface, x0, y0, x1, y1, s, level, r.lights / WindowLights.STAGES, m)
@@ -679,7 +693,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
      * building next to it on the west or north is the same type and shows the
      * same variant, it takes its next variant instead, so a row of them varies.
      */
-    private fun buildingSprite(x: Int, y: Int): Int {
+    private fun buildingSprite(x: Int, y: Int, shown: HashMap<Int, Int> = bakeShown): Int {
         val type = map.buildingType[map.index(x, y)].toInt() - 1
         val t = BuildingType.entries[type]
         // A building still going up is its site, dug or framed.
@@ -707,21 +721,22 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
             val far = side == Heading.SOUTH.toInt() || side == Heading.EAST.toInt()
             return BuildingSprites.sprite(type, (if (far) 2 else 0) + (map.buildingVariant[map.index(x, y)].toInt() and 0xff) % 2)
         }
-        return BuildingSprites.sprite(type, shownVariant(x, y, type, BuildingSprites.variants(type)))
+        return BuildingSprites.sprite(type, shownVariant(x, y, type, BuildingSprites.variants(type), shown))
     }
 
     /**
      * The variant shown on [x], [y], which follows from those shown to its west
      * and north, so it's worked out from the north-west and remembered for the
-     * bake. The same map always gives the same answer, whichever chunk asks.
+     * bake in [shown]. The same map always gives the same answer, whichever
+     * chunk asks.
      */
-    private fun shownVariant(x: Int, y: Int, type: Int, n: Int): Int {
+    private fun shownVariant(x: Int, y: Int, type: Int, n: Int, shown: HashMap<Int, Int>): Int {
         val i = map.index(x, y)
         var v = (map.buildingVariant[i].toInt() and 0xff) % n
         if (n == 1) return v
         shown[i]?.let { return it }
-        val west = if (sameType(x - 1, y, type)) shownVariant(x - 1, y, type, n) else -1
-        val north = if (sameType(x, y - 1, type)) shownVariant(x, y - 1, type, n) else -1
+        val west = if (sameType(x - 1, y, type)) shownVariant(x - 1, y, type, n, shown) else -1
+        val north = if (sameType(x, y - 1, type)) shownVariant(x, y - 1, type, n, shown) else -1
         repeat(n) { if (v == west || v == north) v = (v + 1) % n }
         shown[i] = v
         return v
@@ -729,8 +744,12 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
 
     private fun sameType(x: Int, y: Int, type: Int) = map.inside(x, y) && map.buildingType[map.index(x, y)].toInt() - 1 == type
 
-    /** Variants worked out during one bake. */
-    private val shown = HashMap<Int, Int>()
+    /**
+     * Variants worked out during one bake, on the baking thread, and during
+     * one [updateCover], on the screen's: one map each, as both can run at once.
+     */
+    private val bakeShown = HashMap<Int, Int>()
+    private val coverShown = HashMap<Int, Int>()
 
     /** The top left tile of the building on [x], [y]. */
     // ---- what's behind the buildings ---------------------------------------------
@@ -752,6 +771,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         if (!coverDirty) return
         coverDirty = false
         cover.fill(FULL.toByte())
+        coverShown.clear()
         val pixels = atlas.pixels(level, look)
         val width = atlas.width(level)
         for (ty in 0 until map.height) for (tx in 0 until map.width) {
@@ -759,7 +779,7 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
             if (map.buildingType[i].toInt() == 0) continue
             val (ax, ay) = anchor(tx, ty)
             if (ax != tx || ty != bottom(tx, ty)) continue
-            val sprite = look * Atlas.PER_LOOK + buildingSprite(ax, ay)
+            val sprite = look * Atlas.PER_LOOK + buildingSprite(ax, ay, coverShown)
             val lift = Atlas.rects[sprite * 5 + 4]
             if (lift <= 0) continue
             val tops = spriteTops.getOrPut(sprite) { tops(sprite, pixels, width, level) }
@@ -1457,6 +1477,9 @@ internal class MapRenderer(private val map: CityMap, private val atlas: TileAtla
         private const val ARROW_EVERY = 3
 
         private val NO_PLUMES = IntArray(0)
+
+        /** Bakes of a chunk dropped in a row, as the map changed under them, before one's kept anyway. */
+        private const val MOST_DROPS = 3
 
         const val CHUNK = 16
 

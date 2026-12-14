@@ -43,6 +43,8 @@ Every month the town works out its trips: people to work and to the shops, freig
 
 The cars, trucks, walkers and cyclists on the map are last month's trips. Each one sets off where its trip started, follows its way round the corners and is gone at its end, so the busiest roads get the most. Cars and trucks pull out from the curb by the lot they leave. They stop at red lights and stop signs, slow down round a roundabout and queue behind each other. Walkers wait at the curb for the lights, and at a stop sign they take turns with the traffic. Buses stop at stop signs too. A road over capacity fills up with more slow traffic, so a jam shows. **Graphics** in Settings sets how many you see.
 
+There's more traffic in the morning and evening rush and little in the small hours, with the most walkers out at midday. In rain or snow everyone goes a little slower and fewer walk or cycle. At the faster speeds what moves on the map speeds up less than the game does, so it's still easy to follow.
+
 A road at its capacity takes half as long again to cross, and up to three times as long when it's well over. Level crossings and opening bridges hold traffic up too. Busy roads are noisy, which lowers land value, and slow traffic puts out more fumes.
 
 **Traffic flowing** in the Traffic view is how long trips would take on clear roads, as a share of how long they take. Shops and offices do better when traffic flows, and the Renewal era asks for 55% or better.

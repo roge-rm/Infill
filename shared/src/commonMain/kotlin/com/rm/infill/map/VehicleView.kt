@@ -27,7 +27,7 @@ import kotlin.math.min
  * traffic waits either side, and at lights traffic waits on amber and red
  * with that way across clear. A road shut for works has nothing on it.
  */
-internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, time: Float, most: Int, crossings: Set<Int> = emptySet(), behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
+internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, time: Double, most: Int, crossings: Tiles, room: LooperRoom, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
     val t = camera.tilePx
     if (most == 0 || t < MIN_TILE_PX) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
@@ -55,8 +55,11 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
     }
     // Whether lights at crossing [i] are holding traffic going north or south if [vertical], else east or west.
     fun held(i: Int, vertical: Boolean) = map.control[i] == Junction.LIGHTS && signal(i, vertical, time) != LIGHT_GREEN
-    // Each row's and column's speed, worked out once a frame.
-    val speeds = HashMap<Int, Float>()
+    // Each row's and column's speed, worked out once a frame, NaN until then.
+    val speeds = room.speeds(map.width + map.height)
+    val point = room.point
+    val ways = room.ways
+    val exits = room.exits
     for (y in y0..y1) for (x in x0..x1) {
         val i = map.index(x, y)
         // Nothing on a road that's dug up.
@@ -93,9 +96,11 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                     continue
                 }
                 val line = if (across) y * 2 + lane else LINES + x * 2 + lane
-                val speed = speeds.getOrPut(if (across) y else LINES + x) { lineSpeed(map, across, if (across) y else x) }
+                val key = if (across) y else map.height + x
+                if (speeds[key].isNaN()) speeds[key] = lineSpeed(map, across, if (across) y else x)
+                val speed = speeds[key]
                 // Where the lane's cars are now, wrapped so it stays exact however long the game runs.
-                val shift = ((if (forward) time * speed.toDouble() else -time * speed.toDouble()) + unit(line * 7) * gap).mod(gap * WRAP.toDouble()).toFloat()
+                val shift = ((if (forward) time * speed else -time * speed) + unit(line * 7) * gap).mod(gap * WRAP.toDouble()).toFloat()
                 val start = (if (across) x else y) + lo
                 val end = (if (across) x else y) + hi
                 var j = ceil((start - shift) / gap).toInt()
@@ -111,13 +116,19 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                         // of it round the corner, left or right, to the right of the way it's going.
                         val into = (pos - (if (across) x else y)).let { if (forward) it else 1f - it }
                         val inbound = map.index(x - Heading.DX[dir], y - Heading.DY[dir]) == stem
-                        val exits = (0 until 4).filter { linked(x, y, it + 1) }.map { map.index(x + Heading.DX[it + 1], y + Heading.DY[it + 1]) }
-                            .filter { it != stem && turnable(map, i, it, inbound) }
-                        if (exits.isEmpty()) continue
-                        val other = exits[(unit(seed * 11) * exits.size).toInt().coerceAtMost(exits.size - 1)]
+                        var exitCount = 0
+                        for (h in 0 until 4) {
+                            if (!linked(x, y, h + 1)) continue
+                            val e = map.index(x + Heading.DX[h + 1], y + Heading.DY[h + 1])
+                            if (e != stem && turnable(map, i, e, inbound)) exits[exitCount++] = e
+                        }
+                        if (exitCount == 0) continue
+                        val other = exits[(unit(seed * 11) * exitCount).toInt().coerceAtMost(exitCount - 1)]
                         val offset = (side - 0.5f) * (if (dir == Heading.EAST.toInt() || dir == Heading.NORTH.toInt()) 1f else -1f)
-                        val (cx, cy, angle) = if (inbound) pointThrough(stem, i, other, into, map.width, offset) else pointThrough(other, i, stem, into, map.width, offset)
-                        if (!behind(cx, cy)) looper(cx, cy, angle, unit(seed * 5) < cars, seed)
+                        if (inbound) pointThroughInto(stem, i, other, into, map.width, offset, point) else pointThroughInto(other, i, stem, into, map.width, offset, point)
+                        val cx = point[0]
+                        val cy = point[1]
+                        if (!behind(cx, cy)) looper(cx, cy, point[2], unit(seed * 5) < cars, seed)
                         continue
                     }
                     val cx = if (across) pos else x + side
@@ -128,8 +139,12 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
         }
         fun busyAt(x: Int, y: Int) = if (road(x, y)) load(map.index(x, y)) else 0
         if (across && down) {
-            val ways = (0 until 4).filter { linked(x, y, it + 1) }
-            if (ways.size == 2 && heading == 0) {
+            var wayCount = 0
+            for (h in 0 until 4) if (linked(x, y, h + 1)) {
+                if (wayCount < 2) ways[wayCount] = h
+                wayCount++
+            }
+            if (wayCount == 2 && heading == 0) {
                 // Round a bend of a two-way road, each lane in from one side and out the other.
                 val a = map.index(x + Heading.DX[ways[0] + 1], y + Heading.DY[ways[0] + 1])
                 val b = map.index(x + Heading.DX[ways[1] + 1], y + Heading.DY[ways[1] + 1])
@@ -141,17 +156,21 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                 for (lane in 0..1) for (k in 0 until slots) {
                     val seed = x * 7919 + y * 104729 + lane * 31 + k * 977
                     if (k == 0 && unit(seed) * 128f > busy + 16) continue
-                    val along = (time * speed + (k + unit(seed * 3) * 0.5f) / slots) % 1f
-                    val (cx, cy, angle) = if (lane == 0) pointThrough(a, i, b, along, map.width, LANE) else pointThrough(b, i, a, along, map.width, LANE)
-                    if (!behind(cx, cy)) looper(cx, cy, angle, unit(seed * 5) < cars, seed)
+                    val along = (time * speed + (k + unit(seed * 3) * 0.5f) / slots).mod(1.0).toFloat()
+                    if (lane == 0) pointThroughInto(a, i, b, along, map.width, LANE, point) else pointThroughInto(b, i, a, along, map.width, LANE, point)
+                    val cx = point[0]
+                    val cy = point[1]
+                    if (!behind(cx, cy)) looper(cx, cy, point[2], unit(seed * 5) < cars, seed)
                 }
                 continue
             }
-            if (ways.size == 2) {
+            if (wayCount == 2) {
                 // Round a bend of a one-way road or a boulevard's carriageway, both lanes in from the road behind and out to the one ahead.
                 val a = map.index(x + Heading.DX[ways[0] + 1], y + Heading.DY[ways[0] + 1])
                 val b = map.index(x + Heading.DX[ways[1] + 1], y + Heading.DY[ways[1] + 1])
-                val (from, to) = if (map.drivable(a, i, Heading.opposite(ways[0] + 1))) a to b else b to a
+                val aFirst = map.drivable(a, i, Heading.opposite(ways[0] + 1))
+                val from = if (aFirst) a else b
+                val to = if (aFirst) b else a
                 val busy = maxOf(load(i), load(a), load(b))
                 if (busy == 0) continue
                 val slots = min(most, 1 + busy / 96)
@@ -159,9 +178,11 @@ internal fun DrawScope.drawVehicles(map: CityMap, camera: Camera, year: Int, tim
                 for (lane in 0..1) for (k in 0 until slots) {
                     val seed = x * 7919 + y * 104729 + lane * 31 + k * 977
                     if (k == 0 && unit(seed) * 128f > busy + 16) continue
-                    val along = (time * speed + (k + unit(seed * 3) * 0.5f) / slots) % 1f
-                    val (cx, cy, angle) = pointThrough(from, i, to, along, map.width, if (lane == 0) LANE else -LANE)
-                    if (!behind(cx, cy)) looper(cx, cy, angle, unit(seed * 5) < cars, seed)
+                    val along = (time * speed + (k + unit(seed * 3) * 0.5f) / slots).mod(1.0).toFloat()
+                    pointThroughInto(from, i, to, along, map.width, if (lane == 0) LANE else -LANE, point)
+                    val cx = point[0]
+                    val cy = point[1]
+                    if (!behind(cx, cy)) looper(cx, cy, point[2], unit(seed * 5) < cars, seed)
                 }
                 continue
             }
@@ -229,7 +250,7 @@ private fun lineSpeed(map: CityMap, across: Boolean, at: Int): Float {
  * traffic where there's no lane kept for them; the fuller the line, the more
  * riders show in the windows.
  */
-internal fun DrawScope.drawTransit(map: CityMap, camera: Camera, time: Float, lines: Collection<LineState>, room: TransitRoom, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
+internal fun DrawScope.drawTransit(map: CityMap, camera: Camera, time: Double, lines: Collection<LineState>, room: TransitRoom, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
     val t = camera.tilePx
     if (!transitShown(camera)) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
@@ -276,6 +297,21 @@ internal fun DrawScope.drawTransit(map: CityMap, camera: Camera, time: Float, li
 /** Whether trams and buses are drawn at [camera]'s zoom. */
 internal fun transitShown(camera: Camera) = camera.tilePx >= MIN_TILE_PX
 
+/** Room for [drawVehicles], kept between frames: each row's and column's speed, a point and a tile's ways and exits. */
+internal class LooperRoom {
+    private var speeds = FloatArray(0)
+    val point = FloatArray(3)
+    val ways = IntArray(2)
+    val exits = IntArray(4)
+
+    /** [n] speeds, all NaN. */
+    fun speeds(n: Int): FloatArray {
+        if (speeds.size != n) speeds = FloatArray(n)
+        speeds.fill(Float.NaN)
+        return speeds
+    }
+}
+
 /** Room for working out the trams' and buses' timetables, kept between frames. */
 internal class TransitRoom {
     var moving = FloatArray(0)
@@ -302,7 +338,7 @@ internal class TransitRoom {
  * of each crossing with stop signs, and make the time up between, so the
  * timetable's round takes as long as without them. Works in [room].
  */
-private inline fun eachTransit(map: CityMap, time: Float, lines: Collection<LineState>, room: TransitRoom, each: (LineState, Float, Boolean) -> Unit) {
+private inline fun eachTransit(map: CityMap, time: Double, lines: Collection<LineState>, room: TransitRoom, each: (LineState, Float, Boolean) -> Unit) {
     for (line in lines) {
         val route = line.route
         if (!line.running || route.size < 2 || line.vehicles <= 0) continue
@@ -342,7 +378,7 @@ private inline fun eachTransit(map: CityMap, time: Float, lines: Collection<Line
         val period = starts[n]
         for (k in 0 until line.vehicles) {
             // Where it is on the timetable, then on the route: half across its tile, any pause, the other half.
-            val at = (time + k * period / line.vehicles).mod(period)
+            val at = (time + k * period / line.vehicles).mod(period.toDouble()).toFloat()
             var j = 0
             while (j < n - 1 && starts[j + 1] <= at) j++
             val into = at - starts[j]
@@ -369,7 +405,7 @@ private inline fun eachTransit(map: CityMap, time: Float, lines: Collection<Line
  * or about to come onto while moving, so road traffic can wait for it to
  * pass. Not interchanges, where the roads don't meet. Works in [room].
  */
-internal fun markTransit(map: CityMap, time: Float, lines: Collection<LineState>, room: TransitRoom, mark: (Int) -> Unit) {
+internal fun markTransit(map: CityMap, time: Double, lines: Collection<LineState>, room: TransitRoom, mark: (Int) -> Unit) {
     eachTransit(map, time, lines, room) { line, pos, standing ->
         val route = line.route
         val n = route.size

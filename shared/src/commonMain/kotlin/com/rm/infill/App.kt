@@ -272,6 +272,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
@@ -953,16 +954,18 @@ private fun GameScreen(
         var viewSize by remember { mutableStateOf(Size.Zero) }
         val atlas = rememberTileAtlas()
 
-        // How far the town is through the current game day, 0 to 1, between the sim's whole days.
+        // How far the town is through the current game day, 0 to 1, between the sim's whole days,
+        // and the whole days counted as gone that the sim hasn't reported back yet.
         var dayProgress by remember { mutableFloatStateOf(0f) }
+        // Kept across a pause or a change of speed, which start the loop below again.
+        val simDays = remember { SimDays() }
         var hourShift by remember { mutableFloatStateOf(0f) }
         // Each month is one day and night, starting at dawn on the first. Shadows move a step
         // at a time and the light a little more often, so the screen isn't redrawn every frame for it.
         val hour by remember {
             derivedStateOf {
                 game.revision
-                val days = City.daysIn(city.month, city.year)
-                (Sky.hourAt((city.day - 1 + dayProgress) / days, city.month) + hourShift).mod(24f)
+                shownHour(game.shownDay, game.shownMonth, game.shownYear, simDays.counted, dayProgress, hourShift)
             }
         }
         var lookOverride by remember { mutableIntStateOf(-1) }
@@ -1029,7 +1032,6 @@ private fun GameScreen(
         LaunchedEffect(paused, speed) {
             if (paused) return@LaunchedEffect
             var last = withFrameNanos { it }
-            var owed = 0
             var working: Job? = null
             while (true) {
                 val now = withFrameNanos { it }
@@ -1037,20 +1039,24 @@ private fun GameScreen(
                     last = now
                     continue
                 }
-                val monthDays = City.daysIn(city.month, city.year)
+                val monthDays = City.daysIn(game.shownMonth, game.shownYear)
                 var progress = dayProgress + ((now - last) / 1e9 * monthDays / SECONDS_PER_MONTH * SPEEDS[speed]).toFloat()
                 last = now
-                val days = min(progress.toInt(), MAX_DAYS_PER_FRAME)
+                var days = min(progress.toInt(), MAX_DAYS_PER_FRAME)
                 progress = if (progress.toInt() > MAX_DAYS_PER_FRAME) 0f else progress - days
+                // The sim too far behind: the clock waits at the end of the day for it.
+                if (simDays.owed + days > MAX_DAYS_OWED) {
+                    days = MAX_DAYS_OWED - simDays.owed
+                    progress = DAY_END
+                }
                 dayProgress = progress
                 // The days are worked out on the sim's own thread; the screen carries on meanwhile, and
-                // what comes due while it's busy goes with the next lot.
-                owed = min(owed + days, MAX_DAYS_OWED)
-                if (owed > 0 && working?.isActive != true) {
-                    val lot = owed
-                    owed = 0
-                    working = launch {
-                        if (game.advance(lot, ::showEvent)) {
+                // what comes due while it's busy goes with the next lot. Days due before a pause go first.
+                simDays.due(days)
+                if (simDays.owed > 0 && working?.isActive != true) {
+                    // Started at once, so the lot is taken now and comes off the count even if it's cancelled straight away.
+                    working = launch(start = CoroutineStart.UNDISPATCHED) {
+                        simDays.advance(game, ::showEvent) {
                             onNewMonth()
                             achievements()
                         }
@@ -1917,6 +1923,69 @@ private const val MAX_DAYS_PER_FRAME = 4
 
 /** The most days kept waiting while the sim works out a long day, such as the turn of the month. */
 private const val MAX_DAYS_OWED = 31
+
+/**
+ * Days the screen's clock counts as gone that the sim hasn't reported back:
+ * those [owed] and not handed over yet, and those it's working on. [counted]
+ * is both, for the hour. Used on the screen's thread only.
+ */
+@androidx.compose.runtime.Stable
+internal class SimDays {
+    var owed = 0
+        private set
+    private var flying = 0
+    var counted by mutableIntStateOf(0)
+        private set
+
+    fun due(days: Int) {
+        owed += days
+        counted = owed + flying
+    }
+
+    /**
+     * Hands the days owed to the sim as one lot, and takes them off the count
+     * as soon as it reports back, before [afterMonth] runs for a new month,
+     * which may wait on a save. Events go to [onEvent].
+     */
+    suspend fun advance(game: GameState, onEvent: (CityEvent) -> Unit, afterMonth: suspend () -> Unit) {
+        val lot = owed
+        owed = 0
+        flying += lot
+        var out = true
+        try {
+            val newMonth = game.advance(lot, onEvent)
+            // In step with the date the sim reported, so the hour never steps back.
+            flying -= lot
+            out = false
+            counted = owed + flying
+            if (newMonth) afterMonth()
+        } finally {
+            if (out) {
+                flying -= lot
+                counted = owed + flying
+            }
+        }
+    }
+}
+
+/** How far through the day the clock waits when the sim's behind. */
+private const val DAY_END = 0.999f
+
+/**
+ * The hour of the game's day for [day] of [month] in [year], as the sim last
+ * reported them, with [owed] whole days gone since that it hasn't reported
+ * back and [progress] through the next. Held just short of the month's end
+ * until the sim reports the new month, so it never steps back. Each month
+ * is one day and night, starting at dawn on the first.
+ */
+internal fun shownHour(day: Int, month: Int, year: Int, owed: Int, progress: Float, shift: Float = 0f): Float {
+    val days = City.daysIn(month, year)
+    val through = ((day - 1 + owed + progress) / days).coerceAtMost(MONTH_END)
+    return (Sky.hourAt(through, month) + shift).mod(24f)
+}
+
+/** The furthest through a month the clock goes before the sim reports the next. */
+private const val MONTH_END = 0.9999f
 
 /**
  * Round a camera in the top edge: the gap above the strip, the deepest a

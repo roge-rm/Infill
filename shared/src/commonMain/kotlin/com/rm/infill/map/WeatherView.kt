@@ -150,7 +150,7 @@ internal fun DrawScope.drawWeather(
     camera: Camera,
     clouds: CloudTextures?,
     drift: Offset,
-    fallTime: Float,
+    fallTime: Double,
     sunStrength: Float,
     graphics: Graphics,
     fadingFrom: ImageBitmap? = null,
@@ -218,7 +218,7 @@ private fun DrawScope.cloudShadows(
 }
 
 /** Streaks falling fast and slanting with the wind. */
-private fun DrawScope.rain(look: WeatherLook, time: Float, amount: Float) {
+private fun DrawScope.rain(look: WeatherLook, time: Double, amount: Float) {
     val count = (look.intensity / 100f * amount * size.width * size.height / (22f * density * 22f * density)).toInt().coerceAtMost(900)
     val fall = 1100f * density
     val length = 16f * density
@@ -228,25 +228,28 @@ private fun DrawScope.rain(look: WeatherLook, time: Float, amount: Float) {
         val x0 = unit(k * 2) * (size.width + length * 2) - length
         val phase = unit(k * 2 + 1)
         val speed = fall * (0.8f + 0.4f * unit(k * 3 + 7))
-        val y = ((phase * (size.height + length) + speed * time) % (size.height + length)) - length
+        // Each phase taken in Double, so the clock stays exact however long it runs.
+        val y = ((phase * (size.height + length) + (speed * time).mod((size.height + length).toDouble()).toFloat()) % (size.height + length)) - length
         val x = x0 + slant * (y + length)
         drawLine(RAIN, Offset(x, y), Offset(x - slant * length, y - length), stroke)
     }
 }
 
 /** Flakes drifting down and swaying, carried along by the wind. */
-private fun DrawScope.snow(look: WeatherLook, time: Float, amount: Float) {
+private fun DrawScope.snow(look: WeatherLook, time: Double, amount: Float) {
     val count = (look.intensity / 100f * amount * size.width * size.height / (26f * density * 26f * density)).toInt().coerceAtMost(700)
     val fall = 70f * density
     val carry = look.windX * look.wind * 60f * density
+    val swing = (time * 1.3).mod(2 * PI).toFloat()
+    val w = size.width + 40f * density
+    val carried = (carry * time).mod(w.toDouble()).toFloat()
     for (k in 0 until count) {
         val flake = (1.5f + 2f * unit(k * 5 + 3)) * density
         val speed = fall * (0.6f + 0.8f * unit(k * 3 + 1))
         val phase = unit(k * 2 + 1)
-        val y = ((phase * (size.height + flake) + speed * time) % (size.height + flake)) - flake
-        val sway = sin(time * 1.3f + k) * 8f * density
-        val w = size.width + 40f * density
-        val x = ((unit(k * 2) * w + carry * time + sway) % w + w) % w - 20f * density
+        val y = ((phase * (size.height + flake) + (speed * time).mod((size.height + flake).toDouble()).toFloat()) % (size.height + flake)) - flake
+        val sway = sin(swing + k) * 8f * density
+        val x = ((unit(k * 2) * w + carried + sway) % w + w) % w - 20f * density
         drawRect(SNOW, Offset(x, y), androidx.compose.ui.geometry.Size(flake, flake))
     }
 }
@@ -279,7 +282,10 @@ private val FOG_BANK = Color(0xFFE8ECF0)
  * [time]: the building darkened, then columns of flame in art-sized pixels,
  * yellow at the base to red at the tips, and smoke leaning with the wind.
  */
-internal fun DrawScope.drawFires(map: com.rm.infill.sim.CityMap, camera: Camera, look: WeatherLook, time: Float) {
+internal fun DrawScope.drawFires(map: com.rm.infill.sim.CityMap, camera: Camera, look: WeatherLook, time: Double) {
+    // The clock's place in the smoke's life and the flames' flicker, taken in Double.
+    val rise = (time * 0.5).mod(1.0).toFloat()
+    val beat = (time * 9.0).mod(2 * PI).toFloat()
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
     val x0 = floor(topLeft.x).toInt().coerceAtLeast(0)
@@ -297,7 +303,7 @@ internal fun DrawScope.drawFires(map: com.rm.infill.sim.CityMap, camera: Camera,
         val seed = x * 31 + y * 17
         val baseY = corner.y + t * 0.55f
         for (k in 0 until 5) {
-            val age = (time * 0.5f + unit(seed + k)) % 1f
+            val age = (rise + unit(seed + k)) % 1f
             val drift = look.windX * look.wind * age * t * 0.8f
             val r = t * (0.08f + age * 0.16f)
             val cx = corner.x + t * (0.3f + 0.4f * unit(seed * 3 + k)) + drift
@@ -305,7 +311,7 @@ internal fun DrawScope.drawFires(map: com.rm.infill.sim.CityMap, camera: Camera,
         }
         val columns = 8
         for (k in 0 until columns) {
-            val flicker = 0.5f + 0.5f * sin(time * 9f + k * 1.7f + seed)
+            val flicker = 0.5f + 0.5f * sin(beat + k * 1.7f + seed)
             val rows = (2 + (4 * flicker + 3 * unit(seed + k * 7))).toInt()
             val fx = corner.x + t * 0.19f + k * block
             for (r in 0 until rows) {

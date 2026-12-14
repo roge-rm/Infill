@@ -34,6 +34,22 @@ class GameState(val city: City) {
     /** What the days raised, waiting for the screen to take it. */
     private val events = ArrayList<CityEvent>()
 
+    /**
+     * The town's day, month and year as the last [advance] left them, for the
+     * screen's clock. The sim moves [City.day] on its own thread, so read from
+     * the screen it can run ahead of the days still counted as owed to it.
+     * Set on the screen's thread only.
+     */
+    var shownDay = city.day
+        private set
+    var shownMonth = city.month
+        private set
+    var shownYear = city.year
+        private set
+
+    /** The date as the sim left it, written under the lock and taken on the screen's thread. */
+    private val reached = intArrayOf(city.day, city.month, city.year)
+
     init {
         // The month's long: between its steps the town lets go, so an action from the screen needn't wait it out.
         city.between = {
@@ -115,14 +131,24 @@ class GameState(val city: City) {
      */
     suspend fun advance(days: Int, onEvent: (CityEvent) -> Unit = {}): Boolean {
         if (days <= 0) return false
-        val newMonth = withContext(simDispatcher) {
-            locked {
-                val before = city.month
-                repeat(days) { city.tick() }
-                city.takeTownChanges { changed += it }
-                city.takeEvents { events += it }
-                city.month != before
+        val newMonth = try {
+            withContext(simDispatcher) {
+                locked {
+                    val before = city.month
+                    repeat(days) { city.tick() }
+                    city.takeTownChanges { changed += it }
+                    city.takeEvents { events += it }
+                    reached[0] = city.day
+                    reached[1] = city.month
+                    reached[2] = city.year
+                    city.month != before
+                }
             }
+        } finally {
+            // Back on the screen's thread, cancelled or not, so the caller can stop counting these days as owed at once.
+            shownDay = reached[0]
+            shownMonth = reached[1]
+            shownYear = reached[2]
         }
         revision++
         takeEvents(onEvent)

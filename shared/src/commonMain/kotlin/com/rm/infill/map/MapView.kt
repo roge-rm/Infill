@@ -14,6 +14,8 @@ import com.rm.infill.sim.Specs
 import com.rm.infill.sim.Balance
 import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.ln
+import kotlin.math.log2
+import com.rm.infill.sim.Precipitation
 import kotlinx.coroutines.delay
 import com.rm.infill.sound.TownSound
 import com.rm.infill.audio.AudioEngine
@@ -24,7 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,7 +94,7 @@ fun MapView(
     dark: Float = 0f,
     weather: WeatherLook,
     running: Boolean,
-    /** How fast the game's going, 1 at normal speed, for what travels across the map. */
+    /** How fast the game's going, 1 at normal speed; what travels across the map goes at [visualPace] of it. */
     pace: Float = 1f,
     graphics: Graphics,
     gestures: MapGestures,
@@ -136,12 +138,13 @@ fun MapView(
     // Made away from the screen's thread, so loading a town doesn't wait on them; no clouds until then.
     val clouds by produceState<CloudTextures?>(null) { value = withContext(Dispatchers.Default) { CloudTextures.make() } }
 
-    // Rain, snow, clouds and traffic move while the game runs.
-    // Two clocks: real seconds for what falls and flickers (rain, snow, fires),
-    // and seconds at the game's speed for what travels (clouds, traffic, trains,
-    // ships and planes), so those go faster when the game does.
-    var weatherTime by remember { mutableFloatStateOf(0f) }
-    var travelTime by remember { mutableFloatStateOf(0f) }
+    // Two clocks, in seconds: real time for what falls and flickers (rain, snow,
+    // fires, smoke), which carries on while the game's paused, and travel time
+    // at the visual pace for what travels (clouds, traffic, trains, ships and
+    // planes), which stops. Doubles, so they stay exact however long the game
+    // runs; each view takes its place in its own cycle from them in Double.
+    var realTime by remember { mutableDoubleStateOf(0.0) }
+    var travelTime by remember { mutableDoubleStateOf(0.0) }
     val services = remember(game.city) { ServiceTrips() }
     val movers = remember(game.city) { TripMovers() }
     val transitRoom = remember { TransitRoom() }
@@ -149,7 +152,11 @@ fun MapView(
     val nightLights = remember(renderer) { renderer?.let { NightLights(it) } }
     // The month the renderer last took how staffed work is.
     val staffMonth = remember(renderer) { IntArray(1) { -1 } }
-    val paceNow by rememberUpdatedState(pace)
+    val paceNow by rememberUpdatedState(visualPace(pace))
+    val runningNow by rememberUpdatedState(running)
+    // The crossings road traffic waits short of this frame, and room for the loopers.
+    val stopped = remember { Tiles() }
+    val looperRoom = remember { LooperRoom() }
     val fires = game.city.burningNow > 0
     // How hard each building with stacks is going, and where people sleep rough, looked over every couple of seconds while the town's free.
     var plumes by remember(game.city) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
@@ -168,7 +175,11 @@ fun MapView(
     val ships = graphics.trains > 0 && game.city.shipRoutes.isNotEmpty()
     val ferries = graphics.trains > 0 && game.city.ferryRoutes.isNotEmpty()
     val planes = graphics.trains > 0 && game.city.airTier > 0
-    val animate = running && (fires || plumes.isNotEmpty() || traffic || trains || ships || ferries || planes || weather.moving && (graphics.particles > 0f || graphics.cloudShadows))
+    // Whether the last frame drew any smoke, so smoke off screen or too small to see doesn't keep the map redrawing.
+    var plumesShown by remember { mutableStateOf(false) }
+    // What travels moves only while the game runs; rain, snow, fires and smoke move while it's paused too.
+    val travels = running && (traffic || trains || ships || ferries || planes || weather.moving && graphics.cloudShadows)
+    val animate = travels || fires || plumesShown || weather.moving && graphics.particles > 0f
     // Worked out through the town's traffic, which the sim changes as it goes: only when the town's free,
     // keeping the last lot meanwhile.
     val lastFocus = remember { arrayOfNulls<IntArray>(1) }
@@ -240,25 +251,28 @@ fun MapView(
     val cloudTexture = clouds?.forCloud(weather.cloud)
     var cloudBefore by remember { mutableStateOf<ImageBitmap?>(null) }
     var cloudShown by remember { mutableStateOf(cloudTexture) }
-    var cloudSince by remember { mutableFloatStateOf(-CLOUD_FADE) }
+    var cloudSince by remember { mutableDoubleStateOf(-CLOUD_FADE.toDouble()) }
     LaunchedEffect(cloudTexture) {
         if (cloudTexture === cloudShown) return@LaunchedEffect
         cloudBefore = cloudShown
         cloudShown = cloudTexture
-        cloudSince = weatherTime
+        cloudSince = realTime
     }
     LaunchedEffect(animate) {
         if (!animate) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
-            val seconds = (now - last) / 1e9f
-            weatherTime += seconds
-            travelTime += seconds * paceNow
-            val w = windNow
-            val step = (CLOUD_DRIFT + w.wind * CLOUD_WIND_DRIFT) * seconds * paceNow
-            cloudDrift += Offset(w.windX * step, w.windY * step)
+            // A frame counts for [MOST_FRAME] at most, so a stall doesn't jump what moves.
+            val seconds = min((now - last) / 1e9f, MOST_FRAME)
             last = now
+            realTime += seconds
+            if (!runningNow) continue
+            val step = seconds * paceNow
+            travelTime += step
+            val w = windNow
+            val drift = (CLOUD_DRIFT + w.wind * CLOUD_WIND_DRIFT) * step
+            cloudDrift += Offset(w.windX * drift, w.windY * drift)
         }
     }
 
@@ -429,35 +443,40 @@ fun MapView(
         drawNeighbours(game.city.neighbours, map, camera, atlas, look)
         drawFloods(map, camera)
         drawWorks(map, camera)
-        val raised = if (ships) drawShips(game.city.shipRoutes, map, camera, travelTime, graphics.trains, graphics.smoke && game.city.year < Balance.STEAM_UNTIL, night) else emptySet()
-        layer.begin(this)
         // Road traffic waits for a train at a crossing, and for a bridge that's open for a ship.
-        val stopped = (if (trains) drawTrains(game.city.trainRoutes, map, camera, travelTime, graphics.trains, graphics.smoke, steam = game.city.year < Balance.STEAM_TRAINS_UNTIL, behind = behind, night = night) else emptySet()) + raised
+        stopped.clear()
+        if (ships) drawShips(game.city.shipRoutes, map, camera, travelTime, graphics.trains, graphics.smoke && game.city.year < Balance.STEAM_UNTIL, stopped, night)
+        layer.begin(this)
+        if (trains) drawTrains(game.city.trainRoutes, map, camera, travelTime, graphics.trains, graphics.smoke, stopped, steam = game.city.year < Balance.STEAM_TRAINS_UNTIL, behind = behind, night = night)
         if (ferries) drawFerries(game.city.ferryRoutes, map, camera, travelTime, night)
         if (traffic) {
             drawSignals(map, camera, travelTime, behind, night)
             val sample = game.city.tripSample
             // Traffic waits for trams and buses only where they're drawn.
-            movers.update(sample, map, travelTime, graphics.movers, stopped, if (transitShown(camera)) game.city.lineStates() else emptyList(), game.revision)
+            movers.update(
+                sample, map, travelTime, realTime, graphics.movers, stopped, if (transitShown(camera)) game.city.lineStates() else emptyList(), game.revision,
+                hour, wet = weather.precipitation != Precipitation.None,
+            )
             if (sample.size == 0 || graphics.movers == 0) {
                 // No trips to follow, just after loading say, or graphics too low for them: traffic looping by last month's volumes instead.
                 drawPeople(game.city, map, camera, game.city.year, travelTime, behind)
-                drawVehicles(map, camera, game.city.year, travelTime, graphics.vehicles, stopped, behind = behind, night = night)
+                drawVehicles(map, camera, game.city.year, travelTime, graphics.vehicles, stopped, looperRoom, behind = behind, night = night)
             } else {
                 with(movers) { draw(map, camera, game.city.year, behind, night) }
             }
             drawTransit(map, camera, travelTime, game.city.lineStates(), transitRoom, behind, night)
             services.update(game.city.callouts, map, travelTime, game.city.year)
-            with(services) { draw(map, camera, game.city.year, weatherTime, behind, night) }
+            with(services) { draw(map, camera, game.city.year, realTime, behind, night) }
         }
         layer.end(this, camera, MapRenderer.SHADOW_ALPHA * sun.strength, roofs = renderer.exact)
         if (renderer.exact) chunks(roofs = true)
         if (planes) drawPlanes(game.city.airportsShown(), camera, travelTime, jets = game.city.year >= Balance.JET_YEAR)
         drawRough(rough, map.width, camera)
-        drawPlumes(renderer, map, camera, plumes, weather, weatherTime, graphics.plumes)
-        if (fires) drawFires(map, camera, weather, weatherTime)
-        val fade = if (animate) ((weatherTime - cloudSince) / CLOUD_FADE).coerceIn(0f, 1f) else 1f
-        drawWeather(weather, camera, clouds, cloudDrift, weatherTime, sun.strength, graphics, cloudBefore, fade)
+        val smoke = drawPlumes(renderer, map, camera, plumes, weather, realTime, graphics.plumes)
+        if (smoke != plumesShown) plumesShown = smoke
+        if (fires) drawFires(map, camera, weather, realTime)
+        val fade = if (animate) ((realTime - cloudSince) / CLOUD_FADE).toFloat().coerceIn(0f, 1f) else 1f
+        drawWeather(weather, camera, clouds, cloudDrift, realTime, sun.strength, graphics, cloudBefore, fade)
         // Modulate rather than Multiply: the same for an opaque tint, and Android before 10 has only this one.
         if (tint != Color.White) drawRect(tint, blendMode = BlendMode.Modulate)
         if (dark > 0f) chunks(roofs = false, lights = true)
@@ -529,6 +548,16 @@ private const val SURVEY_EVERY_MS = 2000L
 /** Tile sizes, in dp, that count as far out and right in for the town's sound. */
 private const val FAR_TILE_DP = 6f
 private const val NEAR_TILE_DP = 64f
+
+/** The longest a frame counts for on the map's clocks, in real seconds. */
+private const val MOST_FRAME = 0.1f
+
+/**
+ * How fast what travels on the map goes for the game's [pace]: the same up
+ * to normal speed, then half a step more for each doubling, so at 30x
+ * traffic goes about 3.5 times as fast and stays easy to follow.
+ */
+internal fun visualPace(pace: Float): Float = if (pace <= 1f) pace else 1f + log2(pace) / 2f
 
 /** From when trains are electric, after diesel. */
 private const val ELECTRIC_TRAINS_FROM = 1995

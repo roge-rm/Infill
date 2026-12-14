@@ -21,7 +21,7 @@ import kotlin.math.sqrt
  * The cars, trucks, walkers and cyclists out on the map, each following one
  * of last month's real trips from its start to its end. Routes are picked
  * from the sim's [TripSample] by how many took them, so busy roads get more.
- * Kept for the life of the map view and moved on by the game-speed clock, so
+ * Kept for the life of the map view and moved on by the travel clock, so
  * they stop when the game's paused. All of them move; only those on screen
  * are drawn.
  */
@@ -54,16 +54,16 @@ internal class TripMovers {
         var segEnd = 0f
         /**
          * At the crossing on route tile [heldAt]: when it was first held at
-         * the line on the game clock, or -1, and whether it's been let through.
+         * the line on the travel clock, or -1, and whether it's been let through.
          */
         var heldAt = -1
-        var held = -1f
+        var held = -1.0
         var cleared = false
         /** Whether it came within [BRAKE] of the line there on green, so it goes on through amber. */
         var committed = false
-        /** Whether it barely moved this frame, and since when it's barely moved on the game clock, or -1. */
+        /** Whether it barely moved this frame, and since when it's barely moved on the travel clock, or -1. */
         var stuck = false
-        var still = -1f
+        var still = -1.0
         /** How far it's faded in, 0 to 1, and whether it's fading out to leave the map. */
         var fade = 1f
         var leaving = false
@@ -118,7 +118,13 @@ internal class TripMovers {
     private val movers = ArrayList<Mover>()
     /** Movers that have reached their ends, kept to set off again. */
     private val spare = ArrayList<Mover>()
-    private var last = Float.NaN
+    /** The travel clock and the real one at the last update. */
+    private var last = Double.NaN
+    private var lastReal = Double.NaN
+    /** What [spawn] keeps of the walkers and cyclists it picks, by the hour and the weather, and how fast all go, set each update. */
+    private var walkKeep = 1f
+    private var bikeKeep = 1f
+    private var pace = 1f
     /** Movers owed, building up while there's room, so they set off a few at a time. */
     private var due = 0f
     private var state = 0x2545F4914F6CDD1DL
@@ -169,7 +175,7 @@ internal class TripMovers {
         var stuck = BooleanArray(0)
         var pos = FloatArray(0)
         var half = FloatArray(0)
-        var waitOf = FloatArray(0)
+        var waitOf = DoubleArray(0)
         var nextOf = IntArray(0)
         var reachOf = IntArray(0)
         var leftOf = BooleanArray(0)
@@ -224,10 +230,10 @@ internal class TripMovers {
     private var started = IntArray(0)
     private var startedCount = 0
     private var chainedAt = 0
-    /** At each stop sign: the earliest arrival still waiting this frame, and when the next can go, on the game clock. */
-    private var firstAt = FloatArray(0)
+    /** At each stop sign: the earliest arrival still waiting this frame, and when the next can go, on the travel clock. */
+    private var firstAt = DoubleArray(0)
     private var firstStamp = IntArray(0)
-    private var freeAt = FloatArray(0)
+    private var freeAt = DoubleArray(0)
     /** On each crossing with lights or stop signs: the frame it was last marked in and which ways those on it came, as [mark] has them. */
     private var boxStamp = IntArray(0)
     private var boxWays = IntArray(0)
@@ -235,14 +241,14 @@ internal class TripMovers {
      * On each crossing with stop signs: the frame walkers were last marked on
      * it, and whose way they're in, bit 0 for traffic going north or south
      * and bit 1 east or west; and the earliest arrival of those waiting at
-     * its curbs this frame, on the game clock.
+     * its curbs this frame, on the travel clock.
      */
     private var walkStamp = IntArray(0)
     private var walkWays = IntArray(0)
     private var walkFirstStamp = IntArray(0)
-    private var walkFirst = FloatArray(0)
-    /** By tile and the way it's come onto: when a queue there last reached back to where it comes on, on the game clock. */
-    private var packedAt = FloatArray(0)
+    private var walkFirst = DoubleArray(0)
+    /** By tile and the way it's come onto: when a queue there last reached back to where it comes on, on the travel clock. */
+    private var packedAt = DoubleArray(0)
     /** The frame a tram or bus was last on or coming onto each crossing. */
     private var transitAt = IntArray(0)
     private val transitRoom = TransitRoom()
@@ -275,18 +281,30 @@ internal class TripMovers {
      * map, so no jam lasts for good. When [revision] moves on, those with a
      * crossing ahead whose control has changed find their way again. Up to
      * a third of them are extras on roads over capacity last month, each
-     * driving through the jam and fading out past it.
+     * driving through the jam and fading out past it. How many are out goes
+     * by the [hour], with more walkers at midday; when it's [wet] all go a
+     * little slower and fewer walk or cycle. Those over the number wanted
+     * finish their trips. Fades go by [real] seconds while the travel clock
+     * moves.
      */
-    fun update(sample: TripSample, map: CityMap, time: Float, most: Int, stopped: Set<Int>, lines: Collection<LineState> = emptyList(), revision: Int = 0) {
-        val dt = if (last.isNaN()) 0f else (time - last).coerceIn(0f, MAX_STEP)
+    fun update(sample: TripSample, map: CityMap, time: Double, real: Double, most: Int, stopped: Tiles, lines: Collection<LineState> = emptyList(), revision: Int = 0, hour: Float = 12f, wet: Boolean = false) {
+        val dt = if (last.isNaN()) 0f else (time - last).toFloat().coerceIn(0f, MAX_STEP)
         last = time
+        val fadeDt = if (lastReal.isNaN() || dt <= 0f) 0f else (real - lastReal).toFloat().coerceIn(0f, MAX_STEP)
+        lastReal = real
+        walkKeep = byHour(WALKERS_BY_HOUR, hour) * (if (wet) WET_WALKERS else 1f)
+        bikeKeep = if (wet) WET_WALKERS else 1f
+        pace = if (wet) WET_PACE else 1f
+        val busy = byHour(TRAFFIC_BY_HOUR, hour)
         val cap = (most.toLong() * map.size / AREA).toInt()
         if (sample.size > 0 && sample !== jamFor) jamTable(sample, map)
-        val jamWant = if (sample.size == 0) 0 else min(jamCount, cap / JAM_SHARE)
-        val want = if (sample.size == 0) 0 else min(cap - jamWant, (sample.trips / TRIPS_EACH).toInt())
+        val jamMost = if (sample.size == 0) 0 else min(jamCount, cap / JAM_SHARE)
+        val wantMost = if (sample.size == 0) 0 else min(cap - jamMost, (sample.trips / TRIPS_EACH).toInt())
+        val jamWant = (jamMost * busy).toInt()
+        val want = (wantMost * busy).toInt()
         val lowered = most < lastMost
         lastMost = most
-        if (want == 0) {
+        if (sample.size == 0 || want == 0 && movers.isEmpty()) {
             movers.clear()
             spare.clear()
             filled = null
@@ -297,19 +315,19 @@ internal class TripMovers {
             return
         }
         // Graphics turned down: the extras go now.
-        if (lowered) while (movers.size > want + jamWant) retire(movers.size - 1)
+        if (lowered) while (movers.size > wantMost + jamMost) retire(movers.size - 1)
         if (blocked.size != map.size) {
             blocked = BooleanArray(map.size)
-            firstAt = FloatArray(map.size)
+            firstAt = DoubleArray(map.size)
             firstStamp = IntArray(map.size)
-            freeAt = FloatArray(map.size)
+            freeAt = DoubleArray(map.size)
             boxStamp = IntArray(map.size)
             boxWays = IntArray(map.size)
             walkStamp = IntArray(map.size)
             walkWays = IntArray(map.size)
             walkFirstStamp = IntArray(map.size)
-            walkFirst = FloatArray(map.size)
-            packedAt = FloatArray(map.size * 4).also { it.fill(-PACKED_HOLD) }
+            walkFirst = DoubleArray(map.size)
+            packedAt = DoubleArray(map.size * 4).also { it.fill(-PACKED_HOLD.toDouble()) }
             transitAt = IntArray(map.size)
             controlSeen = map.control.copyOf()
         }
@@ -317,7 +335,7 @@ internal class TripMovers {
             revisionSeen = revision
             recontrol(map)
         }
-        if (stopped.isNotEmpty()) for (i in stopped) blocked[i] = true
+        for (s in 0 until stopped.size) blocked[stopped[s]] = true
         frame++
         if (lines.isNotEmpty()) markTransit(map, time, lines, transitRoom) { transitAt[it] = frame }
         snapshot(map)
@@ -326,13 +344,13 @@ internal class TripMovers {
         var k = movers.size - 1
         while (k >= 0) {
             val m = movers[k]
-            if (move(k, m, map, dt, time)) note(noting, k, m, map) else retire(k, noting)
+            if (move(k, m, map, dt, fadeDt, time)) note(noting, k, m, map) else retire(k, noting)
             k--
         }
         val was = seen
         seen = noting
         noting = was
-        if (stopped.isNotEmpty()) for (i in stopped) blocked[i] = false
+        for (s in 0 until stopped.size) blocked[stopped[s]] = false
         // The extras fade in on the jams, a few at a time.
         if (jams < jamWant && jamTotal > 0L) {
             jamDue += dt * jamWant / SPREAD
@@ -418,7 +436,7 @@ internal class TripMovers {
      * [PACKED_HOLD] seconds before [time], so a jam fills no faster than the
      * lights clear it. Read from the sample, before the way's built.
      */
-    private fun jamStretch(sample: TripSample, r: Int, map: CityMap, time: Float): Boolean {
+    private fun jamStretch(sample: TripSample, r: Int, map: CityMap, time: Double): Boolean {
         // Only up to the first jump between tiles that don't touch, as [build] has it.
         val w = map.width
         var n = sample.length(r)
@@ -576,7 +594,7 @@ internal class TripMovers {
         notes.pos[k] = m.chainPos
         notes.half[k] = m.half
         val waiting = m.held >= 0f && !m.cleared && m.next >= 0 && m.heldAt == m.at + 1 && map.control[m.next] == Junction.STOP
-        notes.waitOf[k] = if (waiting) m.held else -1f
+        notes.waitOf[k] = if (waiting) m.held else -1.0
         notes.nextOf[k] = m.next
         notes.reachOf[k] = reach(m, map)
         notes.leftOf[k] = m.at >= 0 && left(m, m.at)
@@ -866,28 +884,32 @@ internal class TripMovers {
         return o >= 0 && seen.stuck[o] && seen.pos[o] - seen.half[o] - FOLLOW_GAP < 2 * m.half
     }
 
-    /** Moves [m], number [k] in [movers], on by [dt] seconds to [time]; false once it's at its end. */
-    private fun move(k: Int, m: Mover, map: CityMap, dt: Float, time: Float): Boolean {
+    /**
+     * Moves [m], number [k] in [movers], on by [dt] seconds to [time], fading
+     * by [fadeDt] real seconds; false once it's at its end.
+     */
+    private fun move(k: Int, m: Mover, map: CityMap, dt: Float, fadeDt: Float, time: Double): Boolean {
         // Given up: it fades where it stands, still in the way, then goes.
         if (m.leaving) {
-            m.fade -= dt / FADE
+            m.fade -= fadeDt / FADE
             return m.fade > 0f
         }
         // An extra past its jam fades as it goes on.
         if (m.dist >= m.stop) {
-            m.fade -= dt / FADE
+            m.fade -= fadeDt / FADE
             if (m.fade <= 0f) return false
         } else if (m.fade < 1f) {
-            m.fade = min(1f, m.fade + dt / FADE)
+            m.fade = min(1f, m.fade + fadeDt / FADE)
         }
         val j = m.at
         if (m.heldAt != j + 1) {
             m.heldAt = j + 1
-            m.held = -1f
+            m.held = -1.0
             m.cleared = false
             m.committed = false
         }
-        var d = m.dist + dt * m.speed
+        val speed = m.speed * pace
+        var d = m.dist + dt * speed
         val next = m.next
         val edge = m.edge
         // Only near the next tile is there anything to stop for.
@@ -917,12 +939,12 @@ internal class TripMovers {
             val most = ahead(k, m)
             if (d > most) d = max(m.dist, most)
         }
-        m.stuck = d - m.dist < dt * m.speed * STUCK
+        m.stuck = d - m.dist < dt * speed * STUCK
         m.dist = d
         if (d >= m.length) return false
         // Held still too long, in a ring of queues that's locked up say: it fades and goes, which frees the rest.
         if (dt > 0f) {
-            if (!m.stuck) m.still = -1f
+            if (!m.stuck) m.still = -1.0
             else if (m.still < 0f || m.still > time) m.still = time
             else if (time - m.still > STILL_MOST) m.leaving = true
         }
@@ -943,7 +965,7 @@ internal class TripMovers {
      * crossing. At a roundabout it gives way to those already on it from the
      * road to its left, but not for ever.
      */
-    private fun waits(m: Mover, map: CityMap, j: Int, next: Int, time: Float): Boolean {
+    private fun waits(m: Mover, map: CityMap, j: Int, next: Int, time: Double): Boolean {
         when (map.control[next]) {
             Junction.LIGHTS -> {
                 val vertical = m.route[j] % map.width == next % map.width
@@ -996,12 +1018,11 @@ internal class TripMovers {
      * if [partway], somewhere along it; or if [jam], an extra picked by how
      * far over capacity its way is, fading in on a tile that's over.
      */
-    private fun spawn(sample: TripSample, map: CityMap, time: Float, partway: Boolean, jam: Boolean = false): Boolean {
+    private fun spawn(sample: TripSample, map: CityMap, time: Double, partway: Boolean, jam: Boolean = false): Boolean {
         val mid = partway || jam
         repeat(if (jam) JAM_TRIES else TRIES) {
-            val total = if (jam) jamTotal else sample.totalWeight
-            val roll = (next() * total).toLong().coerceIn(0L, total - 1)
-            val r = if (jam) pickJam(roll, sample.size) else sample.pick(roll)
+            val r = if (jam) pickJam((next() * jamTotal).toLong().coerceIn(0L, jamTotal - 1), sample.size) else pickKept(sample)
+            if (r < 0) return@repeat
             if (jam && !jamStretch(sample, r, map, time)) return@repeat
             val into = if (spare.isEmpty()) Mover() else spare.removeAt(spare.size - 1)
             if (!build(sample, r, map, (state ushr 32).toInt(), into)) {
@@ -1054,6 +1075,24 @@ internal class TripMovers {
         return false
     }
 
+    /**
+     * A route from [sample] by weight, a walker's or cyclist's kept only as
+     * often as [walkKeep] and [bikeKeep] say; -1 if none was kept.
+     */
+    private fun pickKept(sample: TripSample): Int {
+        val total = sample.totalWeight
+        repeat(KIND_TRIES) {
+            val r = sample.pick((next() * total).toLong().coerceIn(0L, total - 1))
+            val keep = when (sample.kind(r)) {
+                TripSample.WALKER -> walkKeep
+                TripSample.CYCLIST -> bikeKeep
+                else -> 1f
+            }
+            if (keep >= 1f || next() < keep) return r
+        }
+        return -1
+    }
+
     /** Whether [m] is on a crossing with lights, stop signs or a roundabout. */
     private fun controlled(m: Mover, map: CityMap): Boolean {
         val control = map.control[m.tile]
@@ -1061,7 +1100,7 @@ internal class TripMovers {
     }
 
     /** Whether a queue on the way ahead of [m] has reached back over a whole tile in the last [PACKED_HOLD] seconds before [time]. */
-    private fun packed(m: Mover, time: Float): Boolean {
+    private fun packed(m: Mover, time: Double): Boolean {
         val route = m.route
         for (j in max(0, m.at) until m.n) {
             if (m.tileUnder[j]) continue
@@ -1236,11 +1275,11 @@ internal class TripMovers {
         m.dist = 0f
         m.seg = 0
         m.heldAt = -1
-        m.held = -1f
+        m.held = -1.0
         m.cleared = false
         m.committed = false
         m.stuck = false
-        m.still = -1f
+        m.still = -1.0
         m.at = -1
         m.half = halfLength(kind)
         return true
@@ -1379,15 +1418,38 @@ internal class TripMovers {
             if (cx < topLeft.x - 1 || cx > bottomRight.x + 1 || cy < topLeft.y - 1 || cy > bottomRight.y + 1) continue
             if (behind(cx, cy)) continue
             val at = camera.tileToScreen(cx, cy, size)
-            when (m.kind) {
-                TripSample.WALKER -> person(at, t, year, m.seed, m.fade)
-                TripSample.CYCLIST -> rider(at, t, m.heading[s], year, m.seed, m.fade)
-                else -> {
-                    roadVehicle(at, t, m.heading[s], year, m.seed, truck = m.kind == TripSample.TRUCK, alpha = m.fade)
-                    if (night != null) roadVehicleLights(night, cx, cy, at, t, m.heading[s], year, m.seed, truck = m.kind == TripSample.TRUCK, alpha = m.fade)
-                }
+            // Fading out over the last of its way.
+            val alpha = m.fade * ((m.length - m.dist) / ARRIVE_FADE).coerceIn(0f, 1f)
+            if (m.kind == TripSample.WALKER) {
+                person(at, t, year, m.seed, alpha)
+                continue
+            }
+            val heading = headingAt(m, cx, cy)
+            if (m.kind == TripSample.CYCLIST) {
+                rider(at, t, heading, year, m.seed, alpha)
+            } else {
+                roadVehicle(at, t, heading, year, m.seed, truck = m.kind == TripSample.TRUCK, alpha = alpha)
+                if (night != null) roadVehicleLights(night, cx, cy, at, t, heading, year, m.seed, truck = m.kind == TripSample.TRUCK, alpha = alpha)
             }
         }
+    }
+
+    /**
+     * Which way [m], at [cx], [cy], faces: toward the point [LOOK_AHEAD] tiles
+     * on along its way, so it turns smoothly round the points of a bend. Its
+     * stretch's own heading right at the end of its way.
+     */
+    private fun headingAt(m: Mover, cx: Float, cy: Float): Float {
+        val target = min(m.dist + LOOK_AHEAD, m.length)
+        var e = m.seg
+        while (e < m.segs - 1 && m.along[e + 1] <= target) e++
+        val a = m.along[e]
+        val span = m.along[e + 1] - a
+        val v = if (span > 0f) ((target - a) / span).coerceIn(0f, 1f) else 0f
+        val dx = m.xs[e] + (m.xs[e + 1] - m.xs[e]) * v - cx
+        val dy = m.ys[e] + (m.ys[e + 1] - m.ys[e]) * v - cy
+        if (dx * dx + dy * dy < LOOK_LEAST * LOOK_LEAST) return m.heading[m.seg]
+        return atan2(dy, dx) * 180f / PI.toFloat()
     }
 
     /** From 0 up to 1, from this view's own generator, which leaves the sim's alone. */
@@ -1412,8 +1474,41 @@ private const val SPREAD = 4f
 private const val TRIES = 4
 private const val JAM_TRIES = 2
 
-/** The longest step a mover takes in one frame, in seconds, so a stall doesn't send it jumping on. */
-private const val MAX_STEP = 0.25f
+/** Picks a try makes for a route whose walker or cyclist is kept. */
+private const val KIND_TRIES = 4
+
+/**
+ * How busy the roads are by the hour, 0 to 1, from midnight: quiet from 2 to
+ * 5, the most near 8 and 17. And the share of walkers kept by the hour,
+ * the most at midday.
+ */
+private val TRAFFIC_BY_HOUR = floatArrayOf(
+    0.35f, 0.25f, 0.2f, 0.2f, 0.2f, 0.25f, 0.45f, 0.8f, 1f, 0.85f, 0.7f, 0.7f,
+    0.75f, 0.7f, 0.7f, 0.8f, 0.95f, 1f, 0.85f, 0.65f, 0.55f, 0.5f, 0.45f, 0.4f,
+)
+private val WALKERS_BY_HOUR = floatArrayOf(
+    0.3f, 0.25f, 0.2f, 0.2f, 0.2f, 0.25f, 0.4f, 0.55f, 0.6f, 0.65f, 0.75f, 0.9f,
+    1f, 1f, 0.9f, 0.75f, 0.65f, 0.65f, 0.6f, 0.55f, 0.5f, 0.45f, 0.4f, 0.35f,
+)
+
+/** [table], one value an hour from midnight, at [hour], between the hours in a straight line. */
+internal fun byHour(table: FloatArray, hour: Float): Float {
+    val h = hour.mod(24f)
+    val a = h.toInt().coerceIn(0, 23)
+    val u = h - a
+    return table[a] + (table[(a + 1) % 24] - table[a]) * u
+}
+
+/** In rain or snow: how fast everyone goes, and the share of walkers and cyclists kept. */
+private const val WET_PACE = 0.85f
+private const val WET_WALKERS = 0.5f
+
+/**
+ * The longest step a mover takes in one frame, in seconds, so a clock that
+ * jumps doesn't send it on. Over the frame loop's own cap at the fastest
+ * pace, so it keeps up with the lights.
+ */
+private const val MAX_STEP = 0.4f
 
 /** Tiles a second: a vehicle on a clear road, as [drawVehicles] has them, on foot and cycling. */
 private const val ROAD_TILES = 0.5f
@@ -1496,8 +1591,15 @@ private const val BRAKE = 0.15f
 private const val STUCK = 0.5f
 private const val STILL_MOST = 25f
 
-/** Seconds to fade in on setting off from the curb, and out on giving up. */
+/** Real seconds to fade in on setting off from the curb, and out on giving up. */
 private const val FADE = 0.5f
+
+/** Tiles from the end of its way over which one fades out on arriving. */
+private const val ARRIVE_FADE = 0.3f
+
+/** How far ahead along its way one faces, in tiles, and the least of that to go by before it's the stretch's own heading. */
+private const val LOOK_AHEAD = 0.1f
+private const val LOOK_LEAST = 0.02f
 
 /**
  * A queue whose last one is held this close to where its lane comes onto the

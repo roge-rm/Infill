@@ -5,7 +5,7 @@
 
 Each map has a climate: **Temperate**, **Northern**, **Coastal** or **Dry**. It sets how warm each month is, how often it rains or snows, how wild the winters are and how much woods the land has.
 
-The weather changes every few days. It rains or snows when it's cloudy enough, snow at freezing. Snow builds up on the ground and melts with warmth and rain, and the map shows it. Fog comes on still, mild, cloudy days. The wind wanders from calm to strong.
+The weather changes every few days. It rains or snows when it's cloudy enough, snow at freezing. Snow builds up on the ground and melts with warmth and rain, and the map shows it. Fog comes on still, mild, cloudy days. The wind wanders from calm to strong. Rain, snow, fires and smoke keep moving while the game's paused.
 
 The weather matters: wind and sun drive the wind and solar farms, rain fills the rivers and floods the streets, building is slow in the frost, and the power peak goes up in the cold and, later, in the heat.
 

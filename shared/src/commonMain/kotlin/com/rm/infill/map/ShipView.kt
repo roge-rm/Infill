@@ -9,22 +9,27 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import com.rm.infill.sim.Bridge
 import com.rm.infill.sim.CityMap
 import com.rm.infill.sim.ShipRoute
+import kotlin.math.max
 import kotlin.math.min
 
 /**
  * Ships on the way in to the ports they came to last month: in from the edge
  * of the map, tied up a while at the quay, and out again. A busier port has
- * more of them, up to [most]. At night their lights go into [night].
+ * more of them, up to [most]. At night their lights go into [night]. The
+ * tiles of bridges open for them go into [raised].
  */
-internal fun DrawScope.drawShips(routes: List<ShipRoute>, map: CityMap, camera: Camera, time: Float, most: Int, smoke: Boolean, night: NightLights? = null): Set<Int> {
+internal fun DrawScope.drawShips(routes: List<ShipRoute>, map: CityMap, camera: Camera, time: Double, most: Int, smoke: Boolean, raised: Tiles, night: NightLights? = null) {
     val t = camera.tilePx
-    if (most == 0 || routes.isEmpty() || t < MIN_SHIP_PX) return emptySet()
+    if (most == 0 || routes.isEmpty() || t < MIN_SHIP_PX) return
     // Where each ship is, worked out first so the bridges they pass can open before they're drawn.
-    val placed = ArrayList<Placed>()
-    val open = HashSet<Int>()
+    val room = shipRoom
+    room.count = 0
+    val open = room.open
+    open.clear()
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
-    for ((k, route) in routes.withIndex()) {
+    for (k in routes.indices) {
+        val route = routes[k]
         val path = route.tiles
         if (path.size < 2) continue
         val length = (path.size - 1).toFloat()
@@ -32,12 +37,23 @@ internal fun DrawScope.drawShips(routes: List<ShipRoute>, map: CityMap, camera: 
         val leg = length / SHIP_SPEED
         val period = 2 * leg + BERTHED + AWAY
         for (n in 0 until ships) {
-            val phase = ((time + (k * 0.61f + n.toFloat() / ships) * period) % period + period) % period
+            val phase = (time + (k * 0.61f + n.toFloat() / ships) * period).mod(period.toDouble()).toFloat()
             // In, tied up, out, then gone a while.
-            val (at, forward) = when {
-                phase < leg -> length * ease(phase / leg) to true
-                phase < leg + BERTHED -> length to true
-                phase < 2 * leg + BERTHED -> length * (1 - ease((phase - leg - BERTHED) / leg)) to false
+            val at: Float
+            val forward: Boolean
+            when {
+                phase < leg -> {
+                    at = length * ease(phase / leg)
+                    forward = true
+                }
+                phase < leg + BERTHED -> {
+                    at = length
+                    forward = true
+                }
+                phase < 2 * leg + BERTHED -> {
+                    at = length * (1 - ease((phase - leg - BERTHED) / leg))
+                    forward = false
+                }
                 else -> continue
             }
             // Tied up a little short of the berth, so a second ship waits behind the first.
@@ -45,9 +61,12 @@ internal fun DrawScope.drawShips(routes: List<ShipRoute>, map: CityMap, camera: 
             // A lifting or swing bridge opens while a ship's near it.
             for (k in maxOf(0, (s - OPEN_REACH).toInt())..minOf(path.size - 1, (s + OPEN_REACH).toInt() + 1)) {
                 val i = path[k]
-                if (map.bridged(i) && map.clearance(i) == Bridge.OPENS) open += i
+                if (map.bridged(i) && map.clearance(i) == Bridge.OPENS) open.add(i)
             }
-            val (x, y, heading) = pointOn(path, s, map.width)
+            pointOnInto(path, s, map.width, shipPoint)
+            val x = shipPoint[0]
+            val y = shipPoint[1]
+            val heading = shipPoint[2]
             if (x < topLeft.x - 2 || y < topLeft.y - 2 || x > bottomRight.x + 2 || y > bottomRight.y + 2) continue
             val point = camera.tileToScreen(x, y, size)
             val berthed = at >= length
@@ -56,36 +75,77 @@ internal fun DrawScope.drawShips(routes: List<ShipRoute>, map: CityMap, camera: 
             val quay = alongQuay(map, path.last()).let { q -> if (kotlin.math.abs(turn(way, q)) > 90f) q + 180f else q }
             val near = ((s - (length - SWING)) / SWING).coerceIn(0f, 1f)
             val facing = way + turn(way, quay) * near
-            placed += Placed(x, y, point, facing, route.kind, k + n, !berthed, smoke && route.kind != ShipRoute.CONTAINER && route.kind != ShipRoute.LINER)
+            room.next().set(x, y, point, facing, route.kind, k + n, !berthed, smoke && route.kind != ShipRoute.CONTAINER && route.kind != ShipRoute.LINER)
         }
     }
     // The whole of each bridge that's opening, from bank to bank.
-    val spans = HashSet<Int>()
-    for (i in open) spans += bridgeTiles(map, i)
-    drawOpenBridges(spans, map, camera)
-    for (p in placed) {
+    val spans = room.spans
+    spans.clear()
+    for (o in 0 until open.size) bridgeTiles(map, open[o], spans)
+    drawOpenBridges(spans, map, camera, room)
+    for (q in 0 until room.count) {
+        val p = room.placed[q]
         ship(p.at, t, p.facing, p.kind, p.seed, wake = p.wake)
         if (p.smoke) puffs(p.at, t, time, p.seed)
         night?.boat(p.x, p.y, p.at, t, p.facing, t * LENGTHS[p.kind])
     }
-    return spans
+    for (o in 0 until spans.size) raised.add(spans[o])
 }
 
-private class Placed(val x: Float, val y: Float, val at: Offset, val facing: Float, val kind: Int, val seed: Int, val wake: Boolean, val smoke: Boolean)
+/** Room for [drawShips], kept between frames: the ships placed this frame, a point, and bridge tiles. */
+private class ShipRoom {
+    val placed = ArrayList<Placed>()
+    var count = 0
+    val point = FloatArray(3)
+    val open = Tiles()
+    val spans = Tiles()
+    val done = Tiles()
+    val span = Tiles()
 
-/** The tiles of the bridge [i] is on, bank to bank. */
-private fun bridgeTiles(map: CityMap, i: Int): List<Int> {
+    /** The next ship to place, reusing one from an earlier frame if there is one. */
+    fun next(): Placed {
+        if (count == placed.size) placed.add(Placed())
+        return placed[count++]
+    }
+}
+
+/** Drawn on the screen's thread only. */
+private val shipRoom = ShipRoom()
+private val shipPoint = shipRoom.point
+
+private class Placed {
+    var x = 0f
+    var y = 0f
+    var at = Offset.Zero
+    var facing = 0f
+    var kind = 0
+    var seed = 0
+    var wake = false
+    var smoke = false
+
+    fun set(x: Float, y: Float, at: Offset, facing: Float, kind: Int, seed: Int, wake: Boolean, smoke: Boolean) {
+        this.x = x
+        this.y = y
+        this.at = at
+        this.facing = facing
+        this.kind = kind
+        this.seed = seed
+        this.wake = wake
+        this.smoke = smoke
+    }
+}
+
+/** Adds the tiles of the bridge [i] is on, bank to bank, to [out]. */
+private fun bridgeTiles(map: CityMap, i: Int, out: Tiles) {
     val ew = map.bridge[i].toInt() and Bridge.ACROSS != 0
     val dx = if (ew) 1 else 0
     val dy = if (ew) 0 else 1
     val x = i % map.width
     val y = i / map.width
-    val out = ArrayList<Int>()
     var k = 0
-    while (map.inside(x - dx * k, y - dy * k) && map.bridged(map.index(x - dx * k, y - dy * k))) { out += map.index(x - dx * k, y - dy * k); k++ }
+    while (map.inside(x - dx * k, y - dy * k) && map.bridged(map.index(x - dx * k, y - dy * k))) { out.add(map.index(x - dx * k, y - dy * k)); k++ }
     k = 1
-    while (map.inside(x + dx * k, y + dy * k) && map.bridged(map.index(x + dx * k, y + dy * k))) { out += map.index(x + dx * k, y + dy * k); k++ }
-    return out
+    while (map.inside(x + dx * k, y + dy * k) && map.bridged(map.index(x + dx * k, y + dy * k))) { out.add(map.index(x + dx * k, y + dy * k)); k++ }
 }
 
 /**
@@ -93,21 +153,34 @@ private fun bridgeTiles(map: CityMap, i: Int): List<Int> {
  * shadow on the water where it was; a swing bridge's span turned on its
  * pivot to lie along the channel.
  */
-private fun DrawScope.drawOpenBridges(tiles: Set<Int>, map: CityMap, camera: Camera) {
+private fun DrawScope.drawOpenBridges(tiles: Tiles, map: CityMap, camera: Camera, room: ShipRoom) {
     val t = camera.tilePx
-    val done = HashSet<Int>()
-    for (i in tiles) {
+    val done = room.done
+    done.clear()
+    for (o in 0 until tiles.size) {
+        val i = tiles[o]
         if (i in done) continue
-        val span = bridgeTiles(map, i)
-        done += span
+        val span = room.span
+        span.clear()
+        bridgeTiles(map, i, span)
+        var minX = Int.MAX_VALUE
+        var minY = Int.MAX_VALUE
+        var maxX = Int.MIN_VALUE
+        var maxY = Int.MIN_VALUE
+        for (q in 0 until span.size) {
+            val j = span[q]
+            done.add(j)
+            minX = min(minX, j % map.width)
+            maxX = max(maxX, j % map.width)
+            minY = min(minY, j / map.width)
+            maxY = max(maxY, j / map.width)
+        }
         val kind = map.bridgeKind(i) ?: continue
         val ew = map.bridge[i].toInt() and Bridge.ACROSS != 0
-        val xs = span.map { it % map.width }
-        val ys = span.map { it / map.width }
-        val x0 = xs.min().toFloat()
-        val y0 = ys.min().toFloat()
-        val x1 = xs.max() + 1f
-        val y1 = ys.max() + 1f
+        val x0 = minX.toFloat()
+        val y0 = minY.toFloat()
+        val x1 = maxX + 1f
+        val y1 = maxY + 1f
         val topLeft = camera.tileToScreen(x0, y0, size)
         val bottomRight = camera.tileToScreen(x1, y1, size)
         val w = bottomRight.x - topLeft.x

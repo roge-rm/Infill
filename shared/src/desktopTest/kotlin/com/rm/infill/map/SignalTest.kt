@@ -1,6 +1,7 @@
 package com.rm.infill.map
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -11,15 +12,15 @@ class SignalTest {
             var down = false
             var across = false
             var amber = false
-            var t = 0f
-            while (t < 40f) {
+            var t = 0.0
+            while (t < 40.0) {
                 val a = signal(tile, vertical = true, time = t)
                 val b = signal(tile, vertical = false, time = t)
                 assertFalse(a != LIGHT_RED && b != LIGHT_RED, "both ways open at $tile, $t")
                 down = down || a == LIGHT_GREEN
                 across = across || b == LIGHT_GREEN
                 amber = amber || a == LIGHT_AMBER
-                t += 0.1f
+                t += 0.1
             }
             assertTrue(down && across && amber)
         }
@@ -27,8 +28,26 @@ class SignalTest {
 
     @Test
     fun neighboursStartApart() {
-        val starts = (0 until 8).map { tile -> (0 until 200).first { signal(tile, true, it * 0.1f) != signal(tile, true, it * 0.1f + 0.1f) } }
+        val starts = (0 until 8).map { tile -> (0 until 200).first { signal(tile, true, it * 0.1) != signal(tile, true, it * 0.1 + 0.1) } }
         assertTrue(starts.toSet().size > 1)
+    }
+
+    @Test
+    fun lightsKeepTheirTimingAfterDaysOfPlay() {
+        // The same point in the cycle, a whole number of cycles on: the clock's Double, so nothing's lost.
+        val later = 20.0 * 50_000
+        for (tile in listOf(0, 77, 4095)) for (k in 0 until 200) {
+            val t = k * 0.1
+            assertEquals(signal(tile, true, t), signal(tile, true, later + t), "at $tile, $t")
+        }
+    }
+
+    @Test
+    fun visualPaceIsCalmAtSpeed() {
+        assertEquals(0.5f, visualPace(0.5f))
+        assertEquals(1f, visualPace(1f))
+        assertEquals(2f, visualPace(4f))
+        assertTrue(visualPace(30f) in 3f..4f)
     }
 
     @Test

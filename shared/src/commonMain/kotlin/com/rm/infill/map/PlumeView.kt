@@ -39,6 +39,7 @@ internal fun plumesOf(city: City): Map<Int, Int> {
  * Smoke and steam rising from the stacks on screen, leaning with the wind and
  * thinning as it goes, [puffs] at a time over each. The renderer says which
  * buildings in each chunk have stacks; [going] says how hard each is working.
+ * True if any were drawn.
  */
 internal fun DrawScope.drawPlumes(
     renderer: MapRenderer,
@@ -46,10 +47,10 @@ internal fun DrawScope.drawPlumes(
     camera: Camera,
     going: Map<Int, Int>,
     look: WeatherLook,
-    time: Float,
+    time: Double,
     puffs: Int,
-) {
-    if (going.isEmpty() || puffs <= 0) return
+): Boolean {
+    if (going.isEmpty() || puffs <= 0) return false
     val chunk = MapRenderer.CHUNK
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
@@ -59,9 +60,10 @@ internal fun DrawScope.drawPlumes(
     val cx1 = min((map.width - 1) / chunk, floor(bottomRight.x / chunk).toInt())
     val cy1 = min((map.height - 1) / chunk, floor((bottomRight.y + MapRenderer.SPRITE_ROWS) / chunk).toInt())
     val t = camera.tilePx
-    if (t < MIN_TILE_PX) return
+    if (t < MIN_TILE_PX) return false
     val windX = look.windX * look.wind
     val windY = look.windY * look.wind
+    var drew = false
     for (cy in cy0..cy1) for (cx in cx0..cx1) {
         val stacks = renderer.plumes(cx, cy)
         for (k in stacks.indices step 2) {
@@ -73,6 +75,7 @@ internal fun DrawScope.drawPlumes(
             val ax = i % map.width
             val ay = i / map.width
             val first = Atlas.plumeStart[sprite]
+            drew = true
             for (p in first until first + Atlas.plumeCount[sprite]) {
                 var kind = Atlas.plumes[p * 3]
                 if (kind == SOOT && clean) kind = SMOKE
@@ -81,10 +84,11 @@ internal fun DrawScope.drawPlumes(
             }
         }
     }
+    return drew
 }
 
 /** One stack's puffs, from [top] on screen, each rising and growing over its life and fading out. */
-private fun DrawScope.plume(top: Offset, kind: Int, strength: Float, t: Float, time: Float, seed: Int, puffs: Int, windX: Float, windY: Float) {
+private fun DrawScope.plume(top: Offset, kind: Int, strength: Float, t: Float, time: Double, seed: Int, puffs: Int, windX: Float, windY: Float) {
     val colour = COLOURS[kind]
     val cloud = kind == CLOUD
     val size = if (cloud) 2.2f else 1f
@@ -92,8 +96,10 @@ private fun DrawScope.plume(top: Offset, kind: Int, strength: Float, t: Float, t
     // Faster and higher the harder it's going.
     val rate = 0.16f + 0.1f * strength
     val height = t * (if (cloud) 2.6f else 2.2f) * (0.6f + 0.4f * strength)
+    // The clock's place in a puff's life, taken in Double so it stays exact.
+    val now = (time * rate).mod(1.0).toFloat()
     for (k in 0 until puffs) {
-        val age = (time * rate + k / puffs.toFloat() + unit(seed)) % 1f
+        val age = (now + k / puffs.toFloat() + unit(seed)) % 1f
         val lean = age * age * t * 1.6f
         val wobble = (unit(seed + k * 13) - 0.5f) * t * 0.08f
         val r = t * size * (0.05f + age * 0.2f)

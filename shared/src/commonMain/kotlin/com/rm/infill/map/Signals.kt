@@ -18,12 +18,13 @@ internal const val LIGHT_RED = 2
 
 /**
  * What the lights at crossing [tile] show to traffic going north or south
- * if [vertical], else east or west, at [time] on the game clock: green one
+ * if [vertical], else east or west, at [time] on the travel clock: green one
  * way, amber, a moment of red both ways, then the other way. Each crossing
  * starts at its own point in the cycle so neighbours don't all change at once.
  */
-internal fun signal(tile: Int, vertical: Boolean, time: Float): Int {
-    var p = (time + signalOffset(tile)).mod(SIGNAL_CYCLE)
+internal fun signal(tile: Int, vertical: Boolean, time: Double): Int {
+    // Taken round the cycle in Double, so it keeps exact however long the game runs.
+    var p = (time + signalOffset(tile)).mod(SIGNAL_CYCLE.toDouble()).toFloat()
     if (!vertical) p = (p + SIGNAL_CYCLE / 2).mod(SIGNAL_CYCLE)
     return when {
         p < SIGNAL_GREEN -> LIGHT_GREEN
@@ -45,7 +46,7 @@ private fun signalOffset(tile: Int): Float {
  * traffic going north or south, the other two for east or west. At night
  * each lamp also goes into [night], with a glow round it.
  */
-internal fun DrawScope.drawSignals(map: CityMap, camera: Camera, time: Float, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
+internal fun DrawScope.drawSignals(map: CityMap, camera: Camera, time: Double, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
     val t = camera.tilePx
     if (t < MIN_SIGNAL_PX) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
@@ -77,7 +78,7 @@ internal fun DrawScope.drawSignals(map: CityMap, camera: Camera, time: Float, be
     }
 }
 
-/** Seconds of green each way, amber after it, and red both ways before the other way's green, on the game clock at normal speed. */
+/** Seconds of green each way, amber after it, and red both ways before the other way's green, on the travel clock. */
 private const val SIGNAL_GREEN = 7f
 private const val SIGNAL_AMBER = 2f
 private const val SIGNAL_CLEAR = 1f

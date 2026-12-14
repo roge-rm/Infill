@@ -21,7 +21,7 @@ import kotlin.math.min
  * carries on from tile to tile; how busy a tile is decides who shows on it.
  * Nobody walks or cycles along a highway.
  */
-internal fun DrawScope.drawPeople(city: City, map: CityMap, camera: Camera, year: Int, time: Float, behind: (Float, Float) -> Boolean = { _, _ -> false }) {
+internal fun DrawScope.drawPeople(city: City, map: CityMap, camera: Camera, year: Int, time: Double, behind: (Float, Float) -> Boolean = { _, _ -> false }) {
     val t = camera.tilePx
     if (t < MIN_PEOPLE_PX) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
@@ -42,14 +42,15 @@ internal fun DrawScope.drawPeople(city: City, map: CityMap, camera: Camera, year
         val across = road(x - 1, y) || road(x + 1, y)
         val down = road(x, y - 1) || road(x, y + 1)
         // Along a row, a column, or both through a crossing.
-        for (row in listOf(true, false)) {
+        for (pass in 0..1) {
+            val row = pass == 0
             if (row && !across && down || !row && !down) continue
             val line0 = (if (row) y else LINES + x) * 8
             val start = (if (row) x else y).toFloat()
             fun each(line: Int, most: Int, want: Float, speed: Float, draw: (Float, Int) -> Unit) {
                 if (want <= 0f) return
                 val gap = 1f / most
-                val shift = (time * speed.toDouble() + unit(line * 7) * gap).mod(gap * WRAP.toDouble()).toFloat()
+                val shift = (time * speed + unit(line * 7) * gap).mod(gap * WRAP.toDouble()).toFloat()
                 var j = ceil((start - shift) / gap).toInt()
                 while (true) {
                     val pos = j * gap + shift
@@ -124,18 +125,20 @@ private fun DrawScope.cyclist(at: Offset, t: Float, heading: Float, clothes: Col
  * The ferries, one on each crossing, going back and forth between the two
  * terminals with a wait at each end. At night their lights go into [night].
  */
-internal fun DrawScope.drawFerries(routes: List<IntArray>, map: CityMap, camera: Camera, time: Float, night: NightLights? = null) {
+internal fun DrawScope.drawFerries(routes: List<IntArray>, map: CityMap, camera: Camera, time: Double, night: NightLights? = null) {
     val t = camera.tilePx
     if (t < MIN_FERRY_PX) return
     val topLeft = camera.screenToTile(Offset.Zero, size)
     val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
-    for ((k, path) in routes.withIndex()) {
+    val point = ferryPoint
+    for (k in routes.indices) {
+        val path = routes[k]
         val n = path.size
         if (n < 2) continue
         val crossing = (n - 1) / FERRY_TILES
         val period = 2 * (crossing + FERRY_DOCK)
         // Where it is in its round: tied up, across, tied up at the other side, back.
-        val at = (time + k * 7.3f).mod(period)
+        val at = (time + k * 7.3f).mod(period.toDouble()).toFloat()
         val out = at < crossing + FERRY_DOCK
         val inRun = if (out) at - FERRY_DOCK else at - crossing - 2 * FERRY_DOCK
         val s = (inRun / crossing).coerceIn(0f, 1f) * (n - 1)
@@ -146,13 +149,19 @@ internal fun DrawScope.drawFerries(routes: List<IntArray>, map: CityMap, camera:
         val dir = if (out) 1 else -1
         val prev = (i - dir).let { if (it in 0 until n) path[it] else -1 }
         val next = (i + dir).let { if (it in 0 until n) path[it] else -1 }
-        val (cx, cy, heading) = pointThrough(prev, path[i], next, if (out) u else 1f - u, map.width)
+        pointThroughInto(prev, path[i], next, if (out) u else 1f - u, map.width, 0f, point)
+        val cx = point[0]
+        val cy = point[1]
+        val heading = point[2]
         if (cx < topLeft.x - 1 || cx > bottomRight.x + 1 || cy < topLeft.y - 1 || cy > bottomRight.y + 1) continue
         val spot = camera.tileToScreen(cx, cy, size)
         ferry(spot, t, heading, inRun in 0f..crossing)
         night?.boat(cx, cy, spot, t, heading, t * 0.85f)
     }
 }
+
+/** Room for [drawFerries], kept between frames; drawn on the screen's thread only. */
+private val ferryPoint = FloatArray(3)
 
 /** A ferry centred on [at], bow [heading] degrees clockwise from east: a white hull with a cabin, and a wake when [moving]. */
 private fun DrawScope.ferry(at: Offset, t: Float, heading: Float, moving: Boolean) {

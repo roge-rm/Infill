@@ -5,7 +5,7 @@
 
 Chaque carte a un climat : **Tempéré**, **Nordique**, **Côtier** ou **Sec**. Il fixe la température de chaque mois, la fréquence de la pluie et de la neige, la rudesse des hivers et la quantité de bois sur le terrain.
 
-La météo change aux quelques jours. Il pleut ou il neige quand c'est assez nuageux, de la neige sous zéro. La neige s'accumule au sol et fond avec la chaleur et la pluie, et la carte la montre. Le brouillard vient par temps calme, doux et nuageux. Le vent va du calme au fort.
+La météo change aux quelques jours. Il pleut ou il neige quand c'est assez nuageux, de la neige sous zéro. La neige s'accumule au sol et fond avec la chaleur et la pluie, et la carte la montre. Le brouillard vient par temps calme, doux et nuageux. Le vent va du calme au fort. La pluie, la neige, les feux et la fumée continuent de bouger quand le jeu est en pause.
 
 La météo compte : le vent et le soleil font tourner les parcs éoliens et solaires, la pluie remplit les rivières et inonde les rues, on construit lentement quand il gèle, et la pointe d'électricité monte au froid et, plus tard, à la chaleur.
 

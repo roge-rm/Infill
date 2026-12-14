@@ -16,7 +16,7 @@ import kotlin.math.max
 /**
  * The service vehicles out on the roads: each callout from the sim is driven
  * once, along its route and through its stops, then it's gone. Kept for the
- * life of the map view; moved on by the game-speed clock, so they stop when
+ * life of the map view; moved on by the travel clock, so they stop when
  * the game's paused.
  */
 internal class ServiceTrips {
@@ -32,18 +32,23 @@ internal class ServiceTrips {
 
     private val trips = ArrayList<Trip>()
     private var newest = 0
-    private var last = Float.NaN
+    private var last = Double.NaN
+    private val point = FloatArray(3)
 
     /** Picks up new callouts and moves every trip on to [time], in [year]. */
-    fun update(callouts: List<Callout>, map: CityMap, time: Float, year: Int) {
-        val dt = if (last.isNaN()) 0f else (time - last).coerceIn(0f, MAX_STEP)
+    fun update(callouts: List<Callout>, map: CityMap, time: Double, year: Int) {
+        val dt = if (last.isNaN()) 0f else (time - last).toFloat().coerceIn(0f, MAX_STEP)
         last = time
-        for (c in callouts) if (c.id > newest) {
+        for (k in callouts.indices) {
+            val c = callouts[k]
+            if (c.id <= newest) continue
             if (trips.size < MOST) trips += Trip(c)
             newest = c.id
         }
-        val gone = ArrayList<Trip>()
-        for (t in trips) {
+        // Last first, so taking one out leaves those still to look at where they were.
+        var k = trips.size - 1
+        while (k >= 0) {
+            val t = trips[k--]
             val c = t.c
             if (t.wait > 0f) {
                 t.wait -= dt
@@ -62,9 +67,8 @@ internal class ServiceTrips {
                 t.wait = DWELL[c.kind.ordinal]
                 t.next++
             }
-            if (t.pos >= c.route.size - 1) gone += t
+            if (t.pos >= c.route.size - 1) trips.removeAt(k + 1)
         }
-        trips.removeAll(gone.toSet())
     }
 
     /**
@@ -85,20 +89,24 @@ internal class ServiceTrips {
     }
 
     /** Each trip's vehicle where it is now, as it was in [year]; zoomed out too far to draw them, just the lights. */
-    fun DrawScope.draw(map: CityMap, camera: Camera, year: Int, seconds: Float, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
+    fun DrawScope.draw(map: CityMap, camera: Camera, year: Int, seconds: Double, behind: (Float, Float) -> Boolean = { _, _ -> false }, night: NightLights? = null) {
         val t = camera.tilePx
         if (t < MIN_GLOW_PX) return
         val topLeft = camera.screenToTile(Offset.Zero, size)
         val bottomRight = camera.screenToTile(Offset(size.width, size.height), size)
         // Lights flash twice a second of real time, [seconds], whatever the game's speed.
-        val flash = floor(seconds * 4f).toInt() % 2 == 0
-        for (trip in trips) {
+        val flash = floor(seconds * 4).mod(2.0) < 1.0
+        for (k in trips.indices) {
+            val trip = trips[k]
             val c = trip.c
             val route = c.route
             val n = route.size
             val i = floor(trip.pos + 0.5f).toInt().coerceIn(0, n - 1)
             val u = (trip.pos + 0.5f - i).coerceIn(0f, 1f)
-            val (cx, cy, heading) = pointThrough(if (i > 0) route[i - 1] else -1, route[i], if (i < n - 1) route[i + 1] else -1, u, map.width, KERB)
+            pointThroughInto(if (i > 0) route[i - 1] else -1, route[i], if (i < n - 1) route[i + 1] else -1, u, map.width, KERB, point)
+            val cx = point[0]
+            val cy = point[1]
+            val heading = point[2]
             if (cx < topLeft.x - 1 || cx > bottomRight.x + 1 || cy < topLeft.y - 1 || cy > bottomRight.y + 1) continue
             // Behind a building, lights and all.
             if (behind(cx, cy)) continue
@@ -226,8 +234,12 @@ private const val MIN_GLOW_RADIUS = 4f
 /** Trips at once, at most; more callouts than this wait for none and aren't shown. */
 private const val MOST = 60
 
-/** The longest step a trip takes in one frame, in seconds, so a stall doesn't send it jumping on. */
-private const val MAX_STEP = 0.25f
+/**
+ * The longest step a trip takes in one frame, in seconds, so a clock that
+ * jumps doesn't send it on. Over the frame loop's own cap at the fastest
+ * pace, so it keeps up with the lights.
+ */
+private const val MAX_STEP = 0.4f
 
 /** How far right of the middle of the road it keeps. */
 private const val KERB = 0.15f
