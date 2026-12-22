@@ -32,9 +32,9 @@ class ChallengeGoal(val measure: ChallengeMeasure, val need: Int)
 
 /**
  * A town already under way, from files/challenges/<id>.infill, with goals
- * to meet by the end of [until]. The town's own era goals carry on as well.
+ * to meet by the end of [until], and [funds] to start with if not the file's. The town's own era goals carry on as well.
  */
-enum class Challenge(val id: String, val until: Int, val goals: List<ChallengeGoal>) {
+enum class Challenge(val id: String, val until: Int, val goals: List<ChallengeGoal>, val funds: Long? = null) {
     /** A township of 1905 that has to become a streetcar town on mains water. */
     STREETCAR_SUBURB("streetcar_suburb", 1920, listOf(ChallengeGoal(ChallengeMeasure.POPULATION, 15_000), ChallengeGoal(ChallengeMeasure.ON_MAINS, 70))),
 
@@ -45,7 +45,7 @@ enum class Challenge(val id: String, val until: Int, val goals: List<ChallengeGo
     INTO_THE_RED("into_the_red", 1960, listOf(ChallengeGoal(ChallengeMeasure.OUT_OF_DEBT, 1), ChallengeGoal(ChallengeMeasure.APPROVAL, 55))),
 
     /** A jammed, unhappy town of 1970 that has to move again and win its people back. */
-    RENEWAL("renewal", 1985, listOf(ChallengeGoal(ChallengeMeasure.FLOW, 65), ChallengeGoal(ChallengeMeasure.APPROVAL, 65), ChallengeGoal(ChallengeMeasure.CRIME, 20))),
+    RENEWAL("renewal", 1985, listOf(ChallengeGoal(ChallengeMeasure.FLOW, 65), ChallengeGoal(ChallengeMeasure.APPROVAL, 65), ChallengeGoal(ChallengeMeasure.CRIME, 20)), funds = 100_000),
 
     /** A car town of 2005 that has to get half its trips out of cars. */
     GREEN_CITY("green_city", 2025, listOf(ChallengeGoal(ChallengeMeasure.GREEN_TRIPS, 50), ChallengeGoal(ChallengeMeasure.APPROVAL, 60))),

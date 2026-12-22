@@ -1,5 +1,10 @@
 package com.rm.infill.ui
 
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.text.drawText
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -180,6 +185,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -372,19 +380,34 @@ fun Window(
     title: StringResource, onClose: () -> Unit, glyph: Glyph? = null, top: (@Composable () -> Unit)? = null,
     /** The id of the manual's section about this window (its file name in manual/ without the number), for a button that opens it. */
     help: String? = null,
+    maxWidth: Dp = WINDOW_WIDTH,
     content: @Composable () -> Unit,
 ) {
-    WindowFrame(stringResource(title), onClose, glyph, top, help, content)
+    WindowFrame(stringResource(title), onClose, glyph, top, help, maxWidth, content)
 }
 
 /** Opens the help at a section of the manual, or at its contents for null. Null where there's no help to open. */
 val LocalHelp = staticCompositionLocalOf<((String?) -> Unit)?> { null }
 
+/**
+ * The windows open, for a Tab pressed while the keys are still with what's
+ * behind one: one opened by mouse or touch leaves them there until then.
+ */
+internal object WindowTab {
+    /** Each window's way of taking the keys, the top one last. False if it has them already. */
+    val windows = mutableListOf<() -> Boolean>()
+
+    /** Whether anything in the app has the keys. */
+    var appFocused = false
+
+    fun press(): Boolean = windows.lastOrNull()?.invoke() ?: false
+}
+
 /** Whether the game is being played from the keyboard just now: a key was pressed since the last touch or click. */
 val LocalKeyboardPlay = compositionLocalOf { false }
 
 @Composable
-fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (@Composable () -> Unit)? = null, help: String? = null, content: @Composable () -> Unit) {
+fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (@Composable () -> Unit)? = null, help: String? = null, maxWidth: Dp = WINDOW_WIDTH, content: @Composable () -> Unit) {
     val c = Infill.colors
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // The dimmed map behind: a tap on it closes the window. Screen readers
@@ -400,26 +423,55 @@ fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (
             Modifier
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(12.dp)
-                .widthIn(max = 480.dp)
+                .widthIn(max = maxWidth)
                 // Taps on the window stay in it, without making it one big button for screen readers.
                 .pointerInput(Unit) { detectTapGestures { } }
                 .semantics { paneTitle = title },
         ) {
             // Tab stays in the window, going round from the last button to the first, and Shift and Tab the other way.
             val whole = remember { FocusRequester() }
+            val first = remember { FocusRequester() }
+            // Where the keys wait, with no ring, when there was nowhere behind the window for them to be.
+            val rest = remember { FocusRequester() }
+            var resting by remember { mutableStateOf(false) }
+            // Only while they wait can it be focused, so Tab and the arrows never land on it.
+            var waiting by remember { mutableStateOf(false) }
+            var held by remember { mutableStateOf(false) }
             val focusManager = LocalFocusManager.current
             val inputMode = LocalInputModeManager.current
+            // To the first button of what's in the window, or else the first in its title.
+            fun take() {
+                inputMode.requestInputMode(InputMode.Keyboard)
+                runCatching { first.requestFocus() }
+                if (!held || resting) {
+                    // Or the window's first place for the keys would be where they are now.
+                    waiting = false
+                    runCatching { whole.requestFocus() }
+                }
+            }
+            DisposableEffect(Unit) {
+                val tab = { if (held) false else { take(); true } }
+                WindowTab.windows += tab
+                onDispose { WindowTab.windows -= tab }
+            }
             Column(
                 Modifier
                     .padding(16.dp)
+                    .onFocusChanged { held = it.hasFocus }
                     .focusRequester(whole)
                     .focusProperties { onExit = { cancelFocusChange() } }
                     .focusGroup()
                     .onPreviewKeyEvent { e ->
                         if (e.key != Key.Tab || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         inputMode.requestInputMode(InputMode.Keyboard)
-                        if (!e.isShiftPressed) {
-                            if (!focusManager.moveFocus(FocusDirection.Next)) runCatching { whole.requestFocus() }
+                        if (resting) {
+                            take()
+                        } else if (!e.isShiftPressed) {
+                            if (!focusManager.moveFocus(FocusDirection.Next)) {
+                                // From the last, round to the first: the window takes the keys at its left, which can be below the title's buttons.
+                                runCatching { whole.requestFocus() }
+                                repeat(MAX_TABS) { if (!focusManager.moveFocus(FocusDirection.Previous)) return@onPreviewKeyEvent true }
+                            }
                         } else if (!focusManager.moveFocus(FocusDirection.Previous)) {
                             // From the first, round to the last.
                             runCatching { whole.requestFocus() }
@@ -428,6 +480,16 @@ fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (
                         true
                     },
             ) {
+                Box(
+                    Modifier
+                        .focusRequester(rest)
+                        .onFocusChanged {
+                            if (resting && !it.isFocused) waiting = false
+                            resting = it.isFocused
+                        }
+                        .focusProperties { canFocus = waiting }
+                        .focusTarget(),
+                )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     glyph?.let {
                         Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(c.accent), contentAlignment = Alignment.Center) {
@@ -444,9 +506,16 @@ fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (
                 }
                 // Opened from the keyboard, the keys go straight into the window.
                 val keyed = LocalKeyboardPlay.current
-                val first = remember { FocusRequester() }
                 LaunchedEffect(Unit) {
-                    if (!keyed) return@LaunchedEffect
+                    if (!keyed) {
+                        if (!WindowTab.appFocused) {
+                            waiting = true
+                            runCatching { rest.requestFocus() }
+                            // Nothing to wait for if it wasn't taken.
+                            if (!resting) waiting = false
+                        }
+                        return@LaunchedEffect
+                    }
                     // Buttons only take focus once the keys are in use.
                     inputMode.requestInputMode(InputMode.Keyboard)
                     runCatching { first.requestFocus() }
@@ -837,21 +906,26 @@ fun GraphsWindow(game: GameState, onClose: () -> Unit) {
     var series by remember { mutableStateOf(Series.Population) }
     // The last twenty years month by month, or every year since the start.
     var allYears by remember { mutableStateOf(false) }
-    Window(Res.string.graphs, onClose, Glyph.Arrows, help = "the-towns-story") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // With the window wide and short, the graph sits beside its buttons so both are seen at once.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val beside = graphBeside(maxWidth, maxHeight)
+        val picks: @Composable () -> Unit = {
             if (history.yearsKept >= 2) {
                 Chips(listOf(false, true), allYears, {
                     if (it) stringResource(Res.string.graph_all, history.yearAt(0)) else stringResource(Res.string.graph_recent)
                 }) { allYears = it }
             }
-            // Two rows of four, so they fit an upright phone.
+            // Rows of four, so they fit an upright phone.
             for (row in SERIES.chunked(4)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for ((s, name, glyph) in row) {
                         val on = s == series
+                        // A name over two lines sits closer than the text's usual spacing.
+                        var wrapped by remember(name) { mutableStateOf(false) }
                         Column(
                             Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (on) c.accent else c.button)
                                 .selectable(selected = on, role = Role.Tab) { series = s }
@@ -859,11 +933,16 @@ fun GraphsWindow(game: GameState, onClose: () -> Unit) {
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             GlyphIcon(glyph, if (on) c.onAccent else c.text, Modifier.size(18.dp))
-                            Text(stringResource(name), color = if (on) c.onAccent else c.text, fontSize = 11.sp, maxLines = 1)
+                            Text(stringResource(name), color = if (on) c.onAccent else c.text, fontSize = 11.sp, textAlign = TextAlign.Center,
+                                // Where the tiles are narrow a long name takes two lines.
+                                lineHeight = if (beside || wrapped) 16.sp else TextUnit.Unspecified, maxLines = 2,
+                                onTextLayout = { if (it.lineCount > 1) wrapped = true })
                         }
                     }
                 }
             }
+        }
+        val chart: @Composable () -> Unit = {
             val yearly = allYears && history.yearsKept >= 2
             if (history.count < 2) {
                 Text(stringResource(Res.string.no_history), color = c.textDim, fontSize = 14.sp)
@@ -899,8 +978,20 @@ fun GraphsWindow(game: GameState, onClose: () -> Unit) {
                 }
             }
         }
+        Window(Res.string.graphs, onClose, Glyph.Arrows, help = "the-towns-story", maxWidth = if (beside) GRAPHS_WIDE else WINDOW_WIDTH) {
+            if (beside) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.width(GRAPH_PICKS.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { picks() }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { chart() }
+            } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                picks()
+                chart()
+            }
+        }
     }
 }
+
+/** How wide the graphs' buttons are with the chart beside them, in dp. */
+private const val GRAPH_PICKS = 320
 
 @Composable
 private fun shownText(v: Long, money: Boolean) = if (money) moneyText(v) else groupThousands(v)
@@ -913,7 +1004,9 @@ private fun LineChart(values: LongArray, line: Color, grid: Color, modifier: Mod
         for ((share, name) in marks) {
             val x = size.width * share
             drawLine(markColour, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
-            drawText(measurer, name, Offset(x + 3.dp.toPx(), 2.dp.toPx()), androidx.compose.ui.text.TextStyle(color = markColour, fontSize = 10.sp))
+            // One line, and on the left of its line near the chart's end.
+            val label = measurer.measure(name, androidx.compose.ui.text.TextStyle(color = markColour, fontSize = 10.sp), softWrap = false, maxLines = 1)
+            drawText(label, topLeft = Offset(chartLabelX(x, label.size.width.toFloat(), size.width, 3.dp.toPx()), 2.dp.toPx()))
         }
         val top = maxOf(1L, values.max()).toFloat()
         val bottom = minOf(0L, values.min()).toFloat()

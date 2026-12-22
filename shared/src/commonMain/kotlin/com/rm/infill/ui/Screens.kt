@@ -78,6 +78,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rm.infill.map.GraphicsLevel
@@ -116,7 +117,7 @@ import kotlin.random.Random
 
 /** A wide button for the screens and menus. [primary] is the one most likely wanted. */
 @Composable
-fun BigButton(text: String, primary: Boolean = false, enabled: Boolean = true, glyph: Glyph? = null, onClick: () -> Unit) {
+fun BigButton(text: String, primary: Boolean = false, enabled: Boolean = true, glyph: Glyph? = null, tight: Boolean = false, onClick: () -> Unit) {
     val c = Infill.colors
     val tint = if (primary) c.onAccent else if (enabled) c.text else c.textDim
     Row(
@@ -125,7 +126,7 @@ fun BigButton(text: String, primary: Boolean = false, enabled: Boolean = true, g
             .clip(RoundedCornerShape(10.dp))
             .background(if (primary) c.accent else c.button)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = if (tight) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -134,9 +135,11 @@ fun BigButton(text: String, primary: Boolean = false, enabled: Boolean = true, g
     }
 }
 
+private val PAGE_WIDTH = 420.dp
+
 /** A full screen page on the plain background, its content in a column that scrolls and keeps clear of the cutout. */
 @Composable
-fun Page(background: ImageBitmap? = null, content: @Composable () -> Unit) {
+fun Page(background: ImageBitmap? = null, maxWidth: Dp = PAGE_WIDTH, content: @Composable () -> Unit) {
     val c = Infill.colors
     Box(Modifier.fillMaxSize().background(c.page)) {
         if (background != null) {
@@ -157,7 +160,7 @@ fun Page(background: ImageBitmap? = null, content: @Composable () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+            Column(Modifier.widthIn(max = maxWidth), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
         }
     }
 }
@@ -174,12 +177,14 @@ fun StartScreen(
 ) {
     val c = Infill.colors
     val backdrop = remember { terrainImage(TerrainGen.let { CityMap(96, 160).also { m -> it.generate(m, 1900) } }) }
-    Page(backdrop) {
-        Row(Modifier.padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    val title: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Image(painterResource(Res.drawable.app_icon), null, Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)))
             Text(stringResource(Res.string.app_name), color = c.text, fontSize = 44.sp, fontWeight = FontWeight.Bold)
         }
-        if (!ready) return@Page
+    }
+    val buttons: @Composable () -> Unit = buttons@{
+        if (!ready) return@buttons
         if (lastSave != null) {
             BigButton(stringResource(Res.string.continue_town, lastSave.name), primary = true, onClick = onContinue)
             Text(summaryLine(lastSave), color = c.textDim, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
@@ -188,6 +193,18 @@ fun StartScreen(
         BigButton(stringResource(Res.string.load), onClick = onLoad)
         BigButton(stringResource(Res.string.settings), onClick = onSettings)
         LocalHelp.current?.let { help -> BigButton(stringResource(Res.string.help)) { help(null) } }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // A phone on its side: the title beside the buttons.
+        if (startBeside(maxWidth, maxHeight)) Page(backdrop, maxWidth = 680.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                title()
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
+            }
+        } else Page(backdrop) {
+            Box(Modifier.padding(bottom = 16.dp)) { title() }
+            buttons()
+        }
     }
 }
 
@@ -702,22 +719,40 @@ fun MenuWindow(
     onPicture: (() -> Unit)? = null,
     onAchievements: () -> Unit = {},
 ) {
-    Window(Res.string.menu, onClose, Glyph.List) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BigButton(stringResource(Res.string.save), primary = true, glyph = Glyph.Check, onClick = onSave)
-            if (onRegion != null) BigButton(stringResource(Res.string.menu_region), glyph = Glyph.District, onClick = onRegion)
-            BigButton(stringResource(Res.string.load), glyph = Glyph.List, onClick = onLoad)
-            BigButton(stringResource(Res.string.new_city), glyph = Glyph.Plus, onClick = onNew)
-            BigButton(stringResource(Res.string.settings), glyph = Glyph.Auto, onClick = onSettings)
-            if (onShare != null) BigButton(stringResource(Res.string.share_town), glyph = Glyph.Arrows, onClick = onShare)
-            if (onPicture != null) BigButton(stringResource(Res.string.town_picture), glyph = Glyph.Target, onClick = onPicture)
-            if (onDisasters != null) BigButton(stringResource(Res.string.disasters), glyph = Glyph.Flame, onClick = onDisasters)
-            BigButton(stringResource(Res.string.achievements), glyph = Glyph.Star, onClick = onAchievements)
-            LocalHelp.current?.let { help -> BigButton(stringResource(Res.string.help), glyph = Glyph.Book) { help(null) } }
-            BigButton(stringResource(Res.string.main_screen), glyph = Glyph.Building, onClick = onMain)
+    val help = LocalHelp.current
+    val buttons = buildList {
+        add(MenuButton(Res.string.save, Glyph.Check, onSave, primary = true))
+        if (onRegion != null) add(MenuButton(Res.string.menu_region, Glyph.District, onRegion))
+        add(MenuButton(Res.string.load, Glyph.List, onLoad))
+        add(MenuButton(Res.string.new_city, Glyph.Plus, onNew))
+        add(MenuButton(Res.string.settings, Glyph.Auto, onSettings))
+        if (onShare != null) add(MenuButton(Res.string.share_town, Glyph.Arrows, onShare))
+        if (onPicture != null) add(MenuButton(Res.string.town_picture, Glyph.Target, onPicture))
+        if (onDisasters != null) add(MenuButton(Res.string.disasters, Glyph.Flame, onDisasters))
+        add(MenuButton(Res.string.achievements, Glyph.Star, onAchievements))
+        if (help != null) add(MenuButton(Res.string.help, Glyph.Book, { help(null) }))
+        add(MenuButton(Res.string.main_screen, Glyph.Building, onMain))
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val shape = menuShape(maxWidth, maxHeight, buttons.size)
+        Window(Res.string.menu, onClose, Glyph.List, maxWidth = if (shape.columns > 1) MENU_WIDE else WINDOW_WIDTH) {
+            val gap = if (shape.tight) 6.dp else 8.dp
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                // Across then down, which is also the order the keys and a screen reader take them in.
+                for (row in buttons.chunked(shape.columns)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        for (b in row) Box(Modifier.weight(1f)) {
+                            BigButton(stringResource(b.label), primary = b.primary, glyph = b.glyph, tight = shape.tight, onClick = b.onClick)
+                        }
+                        if (row.size < shape.columns) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
         }
     }
 }
+
+private class MenuButton(val label: StringResource, val glyph: Glyph, val onClick: () -> Unit, val primary: Boolean = false)
 
 private val ACTION_NAMES: Map<KeyAction, StringResource> = mapOf(
     KeyAction.CursorUp to Res.string.key_cursor_up,

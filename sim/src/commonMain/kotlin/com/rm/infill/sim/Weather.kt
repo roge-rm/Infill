@@ -97,6 +97,13 @@ class Weather(seed: Long, climate: Climate = Climate.TEMPERATE) {
     var windSpeed = 30
         private set
 
+    /** The weather a town founded in [month] starts with. */
+    internal fun startIn(month: Int) {
+        temperature = climate.temperature[month]
+        cloud = climate.cloudiness[month]
+        snowCover = if (temperature <= 0) 60 else 0
+    }
+
     /**
      * The weather for the next [days] days from [day] of [month] (which has
      * [daysInMonth]). Temperature and cloud move on once; snow builds and melts

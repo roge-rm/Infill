@@ -1,7 +1,7 @@
 # Une première ville
 > D'une carte vide à une ville qui grandit toute seule.
 
-Infill commence en janvier 1900 avec 20 000 $ et un terrain vide. Vous tracez les rues, zonez le terrain et amenez l'électricité et l'eau, et la ville se construit avec ce que vous lui donnez. Au fil des ans, elle se densifie, et les ères lui en demandent plus.
+Infill commence en mai 1900 avec 20 000 $ et un terrain vide. Une nouvelle ville s'ouvre au bord de la carte, là où la première rue peut commencer, ou au milieu sur une île. Vous tracez les rues, zonez le terrain et amenez l'électricité et l'eau, et la ville se construit avec ce que vous lui donnez. Au fil des ans, elle se densifie, et les ères lui en demandent plus.
 
 <!-- desktop: Sur un ordinateur, le clic remplace le doigt. Le bouton droit ou du milieu de la souris déplace la carte, et la molette zoome. Les touches sont dans les Paramètres. -->
 

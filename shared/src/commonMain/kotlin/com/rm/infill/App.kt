@@ -3,6 +3,7 @@ package com.rm.infill
 import com.rm.infill.platform.simDispatcher
 import com.rm.infill.sim.AdviceKind
 import com.rm.infill.sim.Advice
+import com.rm.infill.ui.WindowTab
 import com.rm.infill.ui.ChronicleWindow
 import com.rm.infill.ui.EdgeLinkWindow
 import com.rm.infill.sim.Balance
@@ -252,9 +253,12 @@ import com.rm.infill.sim.Precipitation
 import com.rm.infill.sim.Weather
 import com.rm.infill.map.Sky
 import com.rm.infill.map.rememberTileAtlas
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.snapshotFlow
+import com.rm.infill.map.firstView
+import com.rm.infill.sim.Road
 import com.rm.infill.sim.City
 import com.rm.infill.ui.RegionScreen
 import com.rm.infill.ui.RegionRow
@@ -361,11 +365,14 @@ fun App() {
                 PadMoves(settings) { keyboardPlay = true }
                 Box(
                     Modifier.fillMaxSize()
+                        .onFocusChanged { WindowTab.appFocused = it.hasFocus }
                         .onPreviewKeyEvent { e ->
                             keyboardPlay = true
                             // Esc closes what's on top, wherever the keys are.
                             val esc = e.key == Key.Escape && e.type == KeyEventType.KeyDown && Escape.press()
-                            esc || (reading.value && e.type == KeyEventType.KeyDown)
+                            // Tab goes to the window on top, if the keys are still behind it.
+                            val tab = !reading.value && e.key == Key.Tab && e.type == KeyEventType.KeyDown && WindowTab.press()
+                            esc || tab || (reading.value && e.type == KeyEventType.KeyDown)
                         }
                         .pointerInput(Unit) {
                             awaitPointerEventScope {
@@ -713,14 +720,13 @@ private fun Screens(settings: Settings, reading: MutableState<Boolean>) {
                     savesChanged++
                     openRegion(file)
                 } else {
-                    game = GameState(City(seed, side, side, options).also { it.name = name; it.sandbox = sandbox; if (guide) it.guide = 0 })
+                    game = GameState(City(seed, side, side, options).also { it.name = name; it.sandbox = sandbox; if (guide) it.guide = 0; it.startInMonth(City.NEW_TOWN_MONTH) })
                     screen = Screen.Game
                 }
             },
             onChallenge = { ch ->
                 loadAway(Res.string.load_failed, { SaveGame.read(Res.readBytes("files/challenges/${ch.id}.infill")) }) { city ->
-                    city.challenge = ch
-                    city.challengeStart = city.monthNow
+                    city.startChallenge(ch)
                     game = GameState(city)
                     screen = Screen.Game
                 }
@@ -737,6 +743,7 @@ private fun Screens(settings: Settings, reading: MutableState<Boolean>) {
                 onFound = { square, name ->
                     val file = regionFile ?: return@RegionScreen
                     val city = r.found(square, name, file)
+                    city.startInMonth(City.NEW_TOWN_MONTH)
                     // Not playing yet, so nothing else has it: a state of its own just for the save.
                     saveToRegion(GameState(city))
                     savesChanged++
@@ -952,6 +959,14 @@ private fun GameScreen(
         var overFocused by remember { mutableStateOf(false) }
         var viewSize by remember { mutableStateOf(Size.Zero) }
         val atlas = rememberTileAtlas()
+        // A town with nothing in it yet opens by the edge of the map, where its first street can start.
+        LaunchedEffect(camera) {
+            val view = snapshotFlow { viewSize }.first { it.width > 0f && it.height > 0f }
+            if (city.challenge == null && city.stats.population == 0 && city.map.road.all { it == Road.NONE }) {
+                val at = firstView(city.map, city.island, view.width / camera.tilePx, view.height / camera.tilePx)
+                camera.lookAt(at.x, at.y)
+            }
+        }
 
         // How far the town is through the current game day, 0 to 1, between the sim's whole days,
         // and the whole days counted as gone that the sim hasn't reported back yet.
@@ -1687,7 +1702,13 @@ private fun GameScreen(
                     val step = GuideStep.entries.getOrElse(city.guide) { GuideStep.DONE }
                     val seen = GuideSeen(!paused, budgetSeen)
                     LaunchedEffect(step, game.revision, paused, budgetSeen) {
-                        if (game.tryLocked { guideDone(step, city, seen) } == true) game.setGuide(step.ordinal + 1)
+                        // Asked again while the sim has the town, as nothing else may change to bring this round.
+                        var done = game.tryLocked { guideDone(step, city, seen) }
+                        while (done == null) {
+                            delay(GUIDE_RETRY_MS)
+                            done = game.tryLocked { guideDone(step, city, seen) }
+                        }
+                        if (done) game.setGuide(step.ordinal + 1)
                     }
                     GuideCard(step, { game.setGuide(-1) }, island = city.island)
                 }
@@ -1993,6 +2014,9 @@ internal fun shownHour(day: Int, month: Int, year: Int, owed: Int, progress: Flo
     val through = ((day - 1 + owed + progress) / days).coerceAtMost(MONTH_END)
     return (Sky.hourAt(through, month) + shift).mod(24f)
 }
+
+/** How long the guide waits before asking again while the sim has the town. */
+private const val GUIDE_RETRY_MS = 100L
 
 /** The furthest through a month the clock goes before the sim reports the next. */
 private const val MONTH_END = 0.9999f

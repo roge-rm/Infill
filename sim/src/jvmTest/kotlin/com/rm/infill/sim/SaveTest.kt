@@ -47,6 +47,19 @@ class SaveTest {
     }
 
     @Test
+    fun howPeopleGetAboutIsThereOnLoad() {
+        val c = town()
+        val green = c.stats.greenTrips
+        val modes = c.stats.byMode.toList()
+        assertTrue(green > 0 && modes.sum() > 0, "no trips to check")
+        // As in a file made before the town was counted.
+        c.stats.byMode.fill(0)
+        val loaded = SaveGame.read(SaveGame.write(c))
+        assertEquals(green, loaded.stats.greenTrips)
+        assertEquals(modes, loaded.stats.byMode.toList())
+    }
+
+    @Test
     fun theTripSampleLoadsTheSame() {
         val c = town()
         val s = c.tripSample

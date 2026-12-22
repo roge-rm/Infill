@@ -58,6 +58,27 @@ class City(
     /** The month the challenge began, for goals that ask for a whole year. */
     var challengeStart = 0
 
+    /**
+     * Starts [c] in a town just read from its file: sets the goals' clock and the
+     * challenge's own money, and works out from the town as it stands the figures
+     * the file has from before it was set up, or doesn't keep: the budget's month,
+     * the opinion scores and how people get about.
+     */
+    fun startChallenge(c: Challenge) {
+        challenge = c
+        challengeStart = monthNow
+        c.funds?.let { funds = it }
+        traffic.lastModes.copyInto(stats.byMode)
+        stats.greenTrips = greenTrips()
+        money(pay = false)
+        scoreConcerns()
+        // The graphs' last month to match.
+        history.amendLast(Series.Funds, funds)
+        history.amendLast(Series.Approval, approval.toLong())
+        history.amendLast(Series.Income, stats.income)
+        history.amendLast(Series.Upkeep, stats.upkeep)
+    }
+
     /** The landmarks the town has earned, by bit in [LANDMARKS] order. Once earned, always earned. */
     private var landmarksEarned = 0
 
@@ -251,6 +272,12 @@ class City(
     /** 0 is January. */
     var month: Int = 0
         private set
+
+    /** Moves a town just made on to [month] of its first year, with that month's weather. Only before it's first played. */
+    fun startInMonth(month: Int) {
+        this.month = month
+        weather.startIn(month)
+    }
 
     /** The town's era, which gates what it can build. Moves on in [newEra]. */
     var era: Era = Era.TOWNSHIP
@@ -1854,6 +1881,7 @@ class City(
         if (action is Action.SetParkingFee || action is Action.PlaceBuilding || action is Action.Bulldoze || action is Action.RenewArea) updateParkRides()
         // The ways to what's been cleared go with it.
         if (action is Action.Bulldoze) updatePathways()
+        updateWayIn()
         return plan
     }
 
@@ -1898,6 +1926,7 @@ class City(
         networksChanged()
         railChanged = true
         zonesChanged = true
+        updateWayIn()
         return Plan(-e.cost, e.tiles, IntArray(0), null)
     }
 
@@ -1940,6 +1969,7 @@ class City(
         networksChanged()
         railChanged = true
         zonesChanged = true
+        updateWayIn()
         return Plan(e.cost, e.tiles, IntArray(0), null)
     }
 
@@ -2207,6 +2237,7 @@ class City(
 
     /** Moves on a day: growth every day, the census and demand each week, and money and grime on the first of each month. */
     fun tick() {
+        ticking = true
         traffic.cycling = cyclingShare()
         traffic.carCycling = carCycling()
         if (networksDirty) updateNetworks()
@@ -2258,6 +2289,9 @@ class City(
             newWeek()
         }
         if (pathwaysDirty) updatePathways()
+        ticking = false
+        // A change made while [between] let the screen in.
+        if (networksDirty) updateWayIn()
         refreshViews()
     }
 
@@ -5072,6 +5106,33 @@ class City(
         val m = map
         (0 until m.width).any { m.terrain[m.index(it, 0)] != Terrain.WATER || m.terrain[m.index(it, m.height - 1)] != Terrain.WATER } ||
             (0 until m.height).any { m.terrain[m.index(0, it)] != Terrain.WATER || m.terrain[m.index(m.width - 1, it)] != Terrain.WATER }
+    }
+
+    /** A day is being worked out, from the start of [tick] to its end, including while [between] lets the screen in. */
+    private var ticking = false
+
+    /** Only the test that this changes no results turns it off. */
+    internal var wayInAtOnce = true
+
+    /**
+     * Brings [hasWayIn] up to date after a player's change, so it's right in a
+     * paused town. What it writes, the next day's [updateNetworks] writes again
+     * before reading it ([networksDirty] and [railChanged] stay set), so a running
+     * town's results don't change. A change made part way through a day waits for
+     * [tick] to end. With a road out the railway and ports are left for the next
+     * day, since they can't change the answer.
+     */
+    private fun updateWayIn() {
+        if (ticking || !wayInAtOnce) return
+        connected = map.road.indices.any { map.leadsOut(it) }
+        // Only with [railChanged] set, or the next day wouldn't write it again.
+        if (!connected && railChanged && (railway.buildings.isNotEmpty() || buildings.values.any { it.type.railway })) updateRail()
+        if (!connected && (linkedPorts.isNotEmpty() || buildings.values.any { it.type.port })) {
+            linkedPorts = ports.filter { working(it) && ships().reaches(Port.berth(map, it)) }
+            // Looked at again once the day has put the bridges right.
+            shippingDirty = true
+        }
+        refreshViews()
     }
 
     private fun networksChanged() {
@@ -8803,8 +8864,10 @@ class City(
      * Taxes come in by the resident and the job, worth more on more valuable
      * land. Upkeep goes out on roads, track, pipes, lines, the power stations,
      * the waterworks and the services, each service's scaled by its funding.
+     * Without [pay] the figures are only worked out: no money moves, and the
+     * flood, repair and disaster bills and the bonds are left as they are.
      */
-    private fun money() {
+    private fun money(pay: Boolean = true) {
         val s = stats
         var homes = 0.0
         var shops = 0.0
@@ -8872,7 +8935,7 @@ class City(
             if (b.underway > 0) continue
             // Shops and works pay nothing for the days they were shut by floods.
             val open = 1.0 - min(b.closedDays.toDouble(), days) / days
-            b.closedDays = 0
+            if (pay) b.closedDays = 0
             val worth = (Balance.WORTH_BASE + (map.landValue[map.index(b.x, b.y)].toInt() and 0xff) / Balance.WORTH_PER) * open
             // Work pays part of its tax however it's staffed, and the rest by the staff it had.
             val staffed = (Balance.STAFF_PAY + (100 - Balance.STAFF_PAY) * workStaff(b) / 100) / 100.0
@@ -9024,22 +9087,26 @@ class City(
         }
         s.transitUpkeep = (tramTiles * Balance.TRAM_TRACK_UPKEEP + wires * Balance.WIRE_UPKEEP + tunnels * Balance.TUNNEL_UPKEEP + stops * Balance.STOP_UPKEEP +
             transitWorks + vehicles + lanes * Balance.LANE_UPKEEP + cycleLanes * Balance.CYCLE_LANE_UPKEEP).roundToLong()
-        // Help comes in after a big flood: the town pays at most a month's income for it.
-        s.floodCost = min(floodBill, max(Balance.FLOOD_BILL_LEAST, s.income * Balance.FLOOD_BILL_MOST / 100))
-        floodBill = 0
-        s.repairCost = repairBill
-        repairBill = 0
-        s.disasterCost = disasterBill
-        disasterBill = 0
+        if (pay) {
+            // Help comes in after a big flood: the town pays at most a month's income for it.
+            s.floodCost = min(floodBill, max(Balance.FLOOD_BILL_LEAST, s.income * Balance.FLOOD_BILL_MOST / 100))
+            floodBill = 0
+            s.repairCost = repairBill
+            repairBill = 0
+            s.disasterCost = disasterBill
+            disasterBill = 0
+        }
         s.schoolUpkeep = (schools * schoolFunding / 100 * wages).roundToLong()
         s.healthUpkeep = (care * healthFunding / 100 * wages).roundToLong()
         s.civicUpkeep = (civic * wages).roundToLong()
         // What's owed on the bonds this month.
         s.bondCost = bonds.sumOf { it.payment }
-        for (b in bonds) b.monthsLeft--
-        bonds.removeAll { it.monthsLeft <= 0 }
+        if (pay) {
+            for (b in bonds) b.monthsLeft--
+            bonds.removeAll { it.monthsLeft <= 0 }
+        }
         s.upkeep = s.bondCost + s.civicUpkeep + s.roadUpkeep + s.railUpkeep + s.waterUpkeep + s.powerUpkeep + s.policeUpkeep + s.fireUpkeep + s.parkUpkeep + s.floodCost + s.schoolUpkeep + s.healthUpkeep + s.repairCost + s.transitUpkeep + s.environmentUpkeep + s.disasterCost + s.phoneUpkeep + s.portUpkeep + s.neighbourCost + s.ordinanceCost
-        if (sandbox) return
+        if (sandbox || !pay) return
         funds += s.income - s.upkeep
         finances()
     }
@@ -9852,7 +9919,6 @@ class City(
                 c.repairBill = r.long(); s.repairCost = r.long()
                 // Not saved; they follow from what was.
                 s.keptUp = c.keptUp()
-                s.greenTrips = c.greenTrips()
                 r.layer(m.brownfield)
                 if (version >= 8) {
                     r.layer(m.tram); r.layer(m.wire); r.layer(m.subway); r.layer(m.stop)
@@ -9862,6 +9928,9 @@ class City(
                     c.traffic.readTransit(r, modes)
                     s.fareIncome = r.long(); s.transitUpkeep = r.long()
                     for (k in 0 until modes) s.byMode[k] = r.int()
+                    // How people got about last month, as the month's turn leaves it.
+                    c.traffic.lastModes.copyInto(s.byMode)
+                    s.greenTrips = c.greenTrips()
                 }
                 if (version >= 9) {
                     r.layer(m.streetTrees); r.layer(m.heat)
@@ -10192,6 +10261,9 @@ class City(
         const val MAX_TAX = 20
         const val ELECTION_MONTH = 10
         const val START_YEAR = 1900
+
+        /** The month a town the player founds starts in, May, so the first view is green. 0 is January. */
+        const val NEW_TOWN_MONTH = 4
         const val START_FUNDS = 20_000L
 
         /** How many actions can be undone. */
@@ -10551,6 +10623,10 @@ class History(val capacity: Int = 240) {
     var count = 0
         private set
     private var next = 0
+
+    internal fun amendLast(series: Series, value: Long) {
+        if (count > 0) data[series.ordinal][(next - 1 + capacity) % capacity] = value
+    }
 
     internal fun record(city: City) {
         val s = city.stats

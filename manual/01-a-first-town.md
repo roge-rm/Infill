@@ -1,7 +1,7 @@
 # A first town
 > From an empty map to a town that grows by itself.
 
-Infill starts in January 1900 with $20,000 and an empty piece of land. You lay the roads, zone the land and bring in power and water, and the town builds itself on what you give it. Over the years it fills in, and the eras ask more of it.
+Infill starts in May 1900 with $20,000 and an empty piece of land. A new town opens by the edge of the map, where its first street can start, or in the middle on an island. You lay the roads, zone the land and bring in power and water, and the town builds itself on what you give it. Over the years it fills in, and the eras ask more of it.
 
 <!-- desktop: On a computer a click is a tap. The right or middle mouse button moves the map and the wheel zooms. The keys are in Settings. -->
 

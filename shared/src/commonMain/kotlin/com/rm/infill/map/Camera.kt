@@ -119,6 +119,13 @@ class Camera(
         updateMoving()
     }
 
+    /** Puts the centre at [x], [y] in tiles at once, kept on the map. */
+    fun lookAt(x: Float, y: Float) {
+        stop()
+        centreX = x.coerceIn(0f, mapWidth.toFloat())
+        centreY = y.coerceIn(0f, mapHeight.toFloat())
+    }
+
     /** Glides to the middle of tile [x], [y], or jumps there if it's many screens away. */
     fun centreOn(x: Int, y: Int) {
         flingX = 0f
