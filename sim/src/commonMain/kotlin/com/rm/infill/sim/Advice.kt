@@ -112,6 +112,8 @@ enum class DemandSource {
     WORKING_FROM_HOME,
     /** What the tax rate adds or takes off. */
     TAX,
+    /** Works and farms: jobs there'd be nobody to do. */
+    FEW_WORKERS,
 }
 
 /** One part of a zone's demand, in people for homes and jobs for the rest. */

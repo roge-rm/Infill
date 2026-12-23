@@ -8704,7 +8704,7 @@ class City(
             val byTax = total - shown.sumOf { it.amount }
             return ZoneDemand(zone, shown + (if (byTax != 0) listOf(DemandPart(DemandSource.TAX, byTax)) else emptyList()), total, tax)
         }
-        return listOf(
+        val zones = listOf(
             zone(
                 Zone.RESIDENTIAL, residentialTax,
                 DemandSource.WORKERS_NEEDED to d.workersNeeded, DemandSource.SETTLERS to d.settlers, DemandSource.LIVING_HERE to -s.population.toDouble(),
@@ -8736,6 +8736,30 @@ class City(
                 DemandSource.JOBS_HERE to -s.farmJobs.toDouble(), DemandSource.GOING_UP to -s.farmJobsComing.toDouble(),
             ),
         )
+        val works = zones.first { it.zone == Zone.INDUSTRIAL }.total
+        val farms = zones.first { it.zone == Zone.FARMLAND }.total
+        return zones.map {
+            val total = when (it.zone) {
+                Zone.INDUSTRIAL -> staffed(works, farms)
+                Zone.FARMLAND -> staffed(farms, works)
+                else -> it.total
+            }
+            if (total == it.total) it else ZoneDemand(it.zone, it.parts + DemandPart(DemandSource.FEW_WORKERS, total - it.total), total, it.tax)
+        }
+    }
+
+    /** The works jobs wanted that there are workers for, for the screen. The stats keep all that the market wants. */
+    val worksWanted: Int get() = staffed(stats.industryDemand, stats.farmDemand)
+
+    /** The farm jobs wanted that there are workers for, as [worksWanted]. */
+    val farmsWanted: Int get() = staffed(stats.farmDemand, stats.industryDemand)
+
+    /** How much of [wanted] there are [hands] for, shared with the [other] of works and farms by what each wants. */
+    private fun staffed(wanted: Int, other: Int): Int {
+        if (wanted <= 0) return wanted
+        val room = max(0, hands).toLong()
+        val both = wanted.toLong() + max(0, other)
+        return if (both <= room) wanted else (room * wanted / both).toInt()
     }
 
     /**

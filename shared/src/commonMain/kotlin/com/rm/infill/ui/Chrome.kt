@@ -186,7 +186,7 @@ fun StatusStrip(
         else if (st.residentialDemand > 0 && st.commercialDemand > 0) minOf(st.residentialDemand, st.commercialDemand * Balance.MIXED_PEOPLE_PER_JOB)
         else minOf(0, minOf(st.residentialDemand, st.commercialDemand * Balance.MIXED_PEOPLE_PER_JOB))
         DemandBars(
-            st.residentialDemand, st.commercialDemand, st.industryDemand, if (city.allowsZone(Zone.OFFICE)) st.officeDemand else null, st.farmDemand, mixed, st.population + st.jobs,
+            st.residentialDemand, st.commercialDemand, city.worksWanted, if (city.allowsZone(Zone.OFFICE)) st.officeDemand else null, city.farmsWanted, mixed, st.population + st.jobs,
             Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = stringResource(Res.string.demand), role = Role.Button, onClick = onDemand).padding(2.dp).padding(end = 2.dp),
         )
     }

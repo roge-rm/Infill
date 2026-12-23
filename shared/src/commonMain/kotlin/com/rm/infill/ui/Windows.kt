@@ -820,6 +820,7 @@ private fun demandSourceName(source: com.rm.infill.sim.DemandSource) = when (sou
     com.rm.infill.sim.DemandSource.AIRPORTS -> Res.string.demand_airports
     com.rm.infill.sim.DemandSource.WORKING_FROM_HOME -> Res.string.demand_working_from_home
     com.rm.infill.sim.DemandSource.TAX -> Res.string.demand_tax
+    com.rm.infill.sim.DemandSource.FEW_WORKERS -> Res.string.demand_few_workers
 }
 
 /** What's drawn at the start of a stepper's row: a zone's colour or a drawing. */

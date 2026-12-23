@@ -112,6 +112,32 @@ class LateGrowthTest {
         assertTrue(started(c) > 0)
     }
 
+    private fun City.wanted(zone: Byte) = demandParts().first { it.zone == zone }
+
+    @Test
+    fun onlyTheWorksThereAreWorkersForShowAsWanted() {
+        val none = worksTown(people = 20_000, workers = 8_000, jobs = 9_000)
+        assertEquals(0, none.worksWanted)
+        assertEquals(0, none.farmsWanted)
+        val some = worksTown(people = 20_000, workers = 8_000, jobs = 8_000)
+        assertTrue(some.worksWanted > 0 && some.farmsWanted > 0, "${some.worksWanted}, ${some.farmsWanted}")
+        // Works and farms share the same workers.
+        assertTrue(some.worksWanted + some.farmsWanted in some.hands - 1..some.hands, "${some.hands}")
+        for (c in listOf(none, some)) for ((zone, shown) in listOf(Zone.INDUSTRIAL to c.worksWanted, Zone.FARMLAND to c.farmsWanted)) {
+            val z = c.wanted(zone)
+            assertEquals(shown, z.total)
+            assertEquals(z.total, z.parts.sumOf { it.amount })
+            assertTrue(z.parts.any { it.source == DemandSource.FEW_WORKERS && it.amount < 0 })
+        }
+    }
+
+    @Test
+    fun aSmallTownShowsAllTheMarketWants() {
+        val c = worksTown(people = 4_000, workers = 1_600, jobs = 3_000)
+        assertEquals(c.stats.industryDemand, c.worksWanted)
+        assertTrue(c.wanted(Zone.INDUSTRIAL).parts.none { it.source == DemandSource.FEW_WORKERS })
+    }
+
     @Test
     fun inASmallTownTheJobsComeFirst() {
         val c = worksTown(people = 4_000, workers = 1_600, jobs = 3_000)
