@@ -5,7 +5,7 @@ La ville commence avec 20 000 $. Dans une ville en bac à sable, rien ne coût
 
 ## Taxes
 
-Touchez l'argent dans la barre pour le budget. Il y a trois taux, chacun de 0 à 20 %, qui commencent à 7 % :
+Touchez l'argent dans la barre pour le budget. Il y a trois taux, chacun de 0 à 20 %, qui commencent à 7 %. Pendant quatre ans après une élection perdue, ils ne peuvent pas dépasser 7 %, ou 6 % après deux de suite (voir Opinion publique) :
 
 - **Logements**, payée sur les places de chaque logement. Les ménages aisés paient plus, et les pauvres moins.
 - **Commerces**, payée sur les emplois des commerces. Les bureaux paient une fois et demie le taux des commerces. Un commerce qui ne reçoit pas de marchandises paie moins.
@@ -15,7 +15,7 @@ Un commerce, un bureau, une usine ou une ferme paie la moitié de ses taxes quel
 
 Tout paie plus sur un terrain cher. Le zonage mixte paie les deux : ses appartements au taux des logements et ses commerces au taux des commerces. Les bâtiments en construction ne paient rien, pas plus que les commerces fermés par une inondation.
 
-Chaque point de taxe sous 7 % rend ses zones plus demandées, et chaque point au-dessus, moins. Des taxes basses font aussi monter l'approbation, et des taxes élevées la font baisser (voir Opinion publique).
+Chaque point de taxe sous 7 % rend ses zones plus demandées, et chaque point au-dessus, moins. Des taxes basses font aussi monter l'approbation, et des taxes élevées la font baisser, encore plus avec beaucoup d'argent en banque (voir Opinion publique).
 
 ## Revenus
 
@@ -31,7 +31,7 @@ En plus des taxes, la ville gagne :
 
 Tout ce que vous construisez coûte quelque chose chaque mois, en lignes dans le budget : routes et lignes, chemins de fer, eau et drainage, centrales, chaque service, réparations, transport en commun, ordures et arbres de rue, téléphone, ports, nettoyage après une inondation ou une catastrophe, tout ce qui est acheté aux voisins, les règlements en vigueur et ce qui est dû sur les obligations.
 
-Le personnel de la ville coûte plus cher à mesure que les salaires montent au fil du siècle : police, incendie, parcs, écoles, santé et hôtel de ville coûtent deux fois et demie plus en 2000 qu'en 1900, surtout après la guerre. Un bâtiment sur un terrain cher paie plus de taxes, mais pas en proportion.
+Le personnel de la ville coûte plus cher à mesure que les salaires montent au fil du siècle : police, incendie, parcs, écoles, santé et hôtel de ville coûtent deux fois et demie plus en 2000 qu'en 1900, surtout après la guerre. Les routes, les chemins de fer, l'eau, les centrales, le transport en commun, les ordures, le téléphone, les ports et les aéroports montent aussi à partir de 1920, de la moitié de cette hausse. Ce que brûlent les centrales, les obligations et ce qui est acheté aux voisins ne montent pas. Un bâtiment sur un terrain cher paie plus de taxes, mais pas en proportion.
 
 **Mois dernier** dans le budget montre chaque ligne sous forme de barre, l'argent qui entre en haut et celui qui sort en bas, et le solde, avec à peu près ce que donnera le mois prochain.
 
@@ -41,7 +41,7 @@ Vous ne pouvez pas construire ce que vous ne pouvez pas payer. Démolir coûte u
 
 ## Obligations
 
-La ville peut emprunter en vendant une obligation, sous **Obligations** dans le budget : un ou trois ans de revenus d'un coup, remboursés avec intérêts chaque mois pendant 20 ans. L'intérêt est celui de l'époque, bas au début du siècle et élevé vers 1980, et plus élevé pour une ville qui a une mauvaise cote de crédit. Une ville ne peut pas devoir plus du quart de ses revenus par mois en obligations.
+La ville peut emprunter en vendant une obligation, sous **Obligations** dans le budget : un ou trois ans de revenus d'un coup, remboursés avec intérêts chaque mois pendant 20 ans. L'intérêt est celui de l'époque, bas au début du siècle et élevé vers 1980, et plus élevé pour une ville qui a une mauvaise cote de crédit. Une ville ne peut pas devoir plus du quart de ses revenus par mois en obligations, et ne peut pas en émettre pendant quatre ans après une élection perdue.
 
 La cote de crédit va de AAA à B. Elle baisse d'un cran pour chaque tranche de trois mois où la ville est endettée, et monte d'un cran pour chaque tranche de deux ans dans le positif. À B, personne n'achète plus les obligations de la ville.
 

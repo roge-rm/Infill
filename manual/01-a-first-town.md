@@ -7,7 +7,7 @@ Infill starts in May 1900 with $20,000 and an empty piece of land. A new town op
 
 ## Starting
 
-On the first screen, **New city** makes a new town. Pick a name, a map number and the land: how big a town is, the sea, the climate, how much water and woods, a river, and whether it gets earthquakes. For a **Coast**, pick which sides are sea: any of north, east, south and west. The preview shows the land as you change it; tap it, or the arrow at the end of the map number, for another map, and the arrow by the name for another name. River, earthquakes, sandbox and **Show me how to start** are lit when on. **Show me how to start** walks you through your first town a step at a time; it's on for your first. **Sandbox** makes a town where everything can be built from the start and nothing costs money. **Start** opens the town, paused.
+On the first screen, **New city** makes a new town. Pick a name, a map number and the land: how big a town is, the sea, the climate, how much water and woods, a river, and whether it gets earthquakes. For a **Coast**, pick which sides are sea: any of north, east, south and west. The preview shows the land as you change it; tap it, or the arrow at the end of the map number, for another map, and the arrow by the name for another name. River, earthquakes, elections, sandbox and **Show me how to start** are lit when on. **Elections** has the town vote on you every four years (see Public opinion). **Show me how to start** walks you through your first town a step at a time; it's on for your first. **Sandbox** makes a town where everything can be built from the start and nothing costs money. **Start** opens the town, paused.
 
 **A region of towns** makes a set of towns side by side on one piece of land instead. See the Regions section.
 
@@ -44,7 +44,7 @@ Each month the town collects taxes and pays upkeep on everything you've built. T
 
 ## Time and speed
 
-Each month is one day and night on screen. The button in the strip pauses, and the speed button beside it steps through the speeds. Hold it to go back to normal. When a new era arrives the game pauses and says what it brings.
+Each month is one day and night on screen. The button in the strip pauses, and the speed button beside it steps through the speeds. Hold it to go back to normal. **Skip ahead**, next to it, runs to the new year as fast as the device can, and stops sooner if something needs you (see The screen). When a new era arrives the game pauses and says what it brings.
 
 At night the windows of lived-in buildings light up, going out a few at a time through the evening and coming on again before dawn. Street lamps go from gas to electric, then orange sodium and white LED as the eras go by. Headlights, traffic lights and sirens show in the dark.
 

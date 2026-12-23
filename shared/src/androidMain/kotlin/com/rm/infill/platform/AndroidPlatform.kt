@@ -44,6 +44,8 @@ class AndroidPlatform(private val context: Context) : Platform {
     override fun readSave(name: String): ByteArray? = File(dir, name + EXT).takeIf { it.exists() }?.readBytes()
 
     /** Written to a temporary file and moved into place, so a crash mid-write can't spoil the old save. */
+    // The sim's thread saves too, by way of the same temporary file.
+    @Synchronized
     override fun writeSave(name: String, bytes: ByteArray) {
         val tmp = File(dir, "$name$EXT.tmp")
         tmp.writeBytes(bytes)

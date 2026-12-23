@@ -3,6 +3,7 @@ package com.rm.infill.sim
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -71,6 +72,16 @@ class RegionTest {
         val alone = SaveGame.read(SaveGame.write(City(5, 64, 64)))
         assertNull(alone.region)
         assertEquals(-1, alone.square)
+    }
+
+    @Test
+    fun townsFoundedInARegionHoldElectionsAsItSays() {
+        val r = Region("Vale", 5, TerrainOptions(), 2, 64)
+        assertFalse(r.found(0, "Off", "region-vale").elections)
+        r.elections = true
+        val back = Region.read(r.write())
+        assertTrue(back.elections)
+        assertTrue(back.found(1, "On", "region-vale").elections)
     }
 
     @Test

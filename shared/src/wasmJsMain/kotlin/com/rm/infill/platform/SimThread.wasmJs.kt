@@ -8,6 +8,7 @@ actual class SimLock actual constructor() {
     actual fun lock() {}
     actual fun unlock() {}
     actual fun tryLock(): Boolean = true
+    actual fun tryLock(ms: Long): Boolean = true
 }
 
 actual val simDispatcher: CoroutineDispatcher = Dispatchers.Default

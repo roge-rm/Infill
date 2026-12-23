@@ -6,7 +6,8 @@
 Along the top, from the left:
 
 - The menu.
-- Pause and the speed. Slow is twenty minutes a month, normal ten, fast two and a half, faster one, and fastest 20 seconds. On a slow phone or tablet the fastest runs as fast as it can keep up with a big town. Hold the speed button to go straight back to normal.
+- Pause and the speed. Slow is twenty minutes a month, normal ten, fast two and a half, faster one, fastest 20 seconds, and top speed six. With a big town the quickest ones run as fast as the device can keep up. At top speed the map stays in clear daylight. Hold the speed button to go straight back to normal.
+- **Skip ahead**, see below. On a narrow phone with no room for it, it's in the menu.
 - **Map view**, for the views below.
 - The date. Tap it to see the era and what the next one needs.
 - The weather and the temperature.
@@ -17,6 +18,19 @@ Along the top, from the left:
 On a phone held upright the strip is two lines, round the camera, and undo and redo sit in it.
 
 Under the strip is the advice line, and under that, news as it happens: a fire, a burst main, a new era. Tap either one to go to the place.
+
+## Skipping ahead
+
+**Skip ahead** runs the town to 1 January as fast as the device can, in the same clear daylight, then pauses. Any tap, click, key or button stops it before that. It also stops, and says why, for:
+
+- Money running out, or the overseer coming in.
+- A petition or a grant on offer.
+- News of an election a year ahead, and its result.
+- A flood, gale, storm surge, earthquake, nuclear accident or epidemic. It doesn't stop for fires or accidents at works.
+- A new era, or a challenge won or lost.
+- New advice about power, water, garbage, the way in, an election you'd lose or unhappy people.
+
+It works from a pause too, but not with the menu or a window over the map.
 
 ## Tools
 
@@ -65,7 +79,7 @@ The whole game can be played from a keyboard.
 - [ and ] step through the tray's choices, and , and . through its tabs.
 - Tab moves between the buttons on the screen, Enter presses one, and Esc goes back to the map. A window opened from the keyboard starts on its first button, and Esc closes it.
 - B, G, P and N open the Budget, Graphs, People and Demand, U the Ordinances, H the Chronicle and R Opinion. V steps through the map views.
-- Space pauses. Shift and 1 to 5 set the speed.
+- Space pauses. Shift and 1 to 6 set the speed, and J skips ahead.
 - Esc closes what's open, then puts the tool down, then opens the menu.
 - Ctrl and Z undoes, and Ctrl and Y or Ctrl, Shift and Z redoes.
 
@@ -82,7 +96,7 @@ The game can be played with a controller too. **Controller** under **Keys** in S
 - LB and RB step along the toolbar. LT and RT step through the tray's choices, on into the next tab after the last.
 - X picks Inspect, and Y goes to the tool buttons: the d-pad moves between them, A picks one and B goes back to the map.
 - Pressing the sticks in zooms, the left out and the right in. Holding Select, up and down on the d-pad zoom too, left and right step the tabs, and LT and RT make a zone less or more dense.
-- Start opens the menu, and Select tapped steps through the map views.
+- Start opens the menu, and Select tapped steps through the map views. Start with Select held skips ahead.
 
 **Classic**, for a d-pad, four buttons, L and R, Start and Select: the same, but L and R step along the toolbar, and with Select held they step through the tray's choices, up and down zoom, and X and Y make a zone less or more dense.
 
@@ -90,7 +104,7 @@ The game can be played with a controller too. **Controller** under **Keys** in S
 
 **Right hand**: the same with the four buttons as the ways, Y up, A down, X left and B right, R and the right trigger in place of L and the left one, and Start in place of Select. Clicking the right stick picks Inspect, and with Start held it steps through the map views.
 
-In a window, the ways move between its buttons, Use presses one and Back closes it. Setting a button of your own under **Keys** makes the buttons your own.
+In a window, the ways move between its buttons, Use presses one and Back closes it. Setting a button of your own under **Keys** makes the buttons your own. The one-handed layouts have no button left for **Skip ahead**, so use the one in the strip or set your own.
 
 ## TalkBack
 

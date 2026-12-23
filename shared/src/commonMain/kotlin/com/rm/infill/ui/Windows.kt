@@ -48,6 +48,7 @@ import com.rm.infill.res.upkeep_civic
 import com.rm.infill.res.ordinances
 import com.rm.infill.res.law_from
 import com.rm.infill.res.law_era
+import com.rm.infill.res.law_held
 import com.rm.infill.res.approval
 import com.rm.infill.res.opinion
 import com.rm.infill.res.series_approval
@@ -633,14 +634,19 @@ fun BudgetWindow(game: GameState, onClose: () -> Unit, onOrdinances: () -> Unit 
     val c = Infill.colors
     val city = game.city
     val s = figures(game, read = ::BudgetFigures)
+    val months = stringArrayResource(Res.array.month_short)
+    // When a lost election's limits lift, if there are any.
+    val heldUntil = s.taxCapUntil?.let { stringResource(Res.string.date, months.getOrElse(it % 12) { "" }, 1900 + it / 12) }
     Window(Res.string.budget, onClose, Glyph.Coins, help = "money", columns = MOST_COLUMNS) {
         Section(stringResource(Res.string.taxes), Glyph.Coin) {
             Stepper(ZoneMark(com.rm.infill.sim.Zone.RESIDENTIAL), stringResource(Res.string.tax_residential), s.residentialTax, 1) { game.setTaxes(r = (city.residentialTax + it).coerceIn(0, city.maxTax())) }
             Stepper(ZoneMark(com.rm.infill.sim.Zone.COMMERCIAL), stringResource(Res.string.tax_commercial), s.commercialTax, 1) { game.setTaxes(c = (city.commercialTax + it).coerceIn(0, city.maxTax())) }
             Stepper(ZoneMark(com.rm.infill.sim.Zone.INDUSTRIAL), stringResource(Res.string.tax_industrial), s.industrialTax, 1) { game.setTaxes(i = (city.industrialTax + it).coerceIn(0, city.maxTax())) }
+            if (heldUntil != null) Text(stringResource(Res.string.taxes_capped, s.maxTax, heldUntil), color = c.warn, fontSize = 13.sp)
         }
         if (!s.sandbox) Section(stringResource(Res.string.bonds), Glyph.Coins) {
             if (s.overseen) Text(stringResource(Res.string.overseer_note), color = c.bad, fontSize = 13.sp)
+            if (heldUntil != null && s.bondsHeld) Text(stringResource(Res.string.bonds_held, heldUntil), color = c.warn, fontSize = 13.sp)
             Text(stringResource(Res.string.bond_rating, Bonds.RATINGS[s.rating]), color = c.text, fontSize = 14.sp)
             if (s.bonds.isEmpty()) Text(stringResource(Res.string.bonds_none), color = c.textDim, fontSize = 13.sp)
             for (b in s.bonds) {
@@ -1713,6 +1719,8 @@ fun OrdinancesWindow(game: GameState, onClose: () -> Unit) {
     val c = Infill.colors
     game.revision
     val city = game.city
+    val held = figures(game, read = ::HeldLaw)
+    val months = stringArrayResource(Res.array.month_short)
     Window(Res.string.ordinances, onClose, Glyph.Gavel, help = "ordinances", columns = MOST_COLUMNS) {
         for (t in Topic.entries) {
             val laws = Ordinance.entries.filter { it.topic == t && (it.until == null || city.year <= it.until!!) }
@@ -1737,12 +1745,16 @@ fun OrdinancesWindow(game: GameState, onClose: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(label, color = if (on) c.onAccent else if (can) c.text else c.textDim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(stringResource(ordinanceWhat(o)), color = if (on) c.onAccent else c.textDim, fontSize = 12.sp)
+                            if (o == held.law) {
+                                val until = stringResource(Res.string.date, months.getOrElse(held.until % 12) { "" }, 1900 + held.until / 12)
+                                Text(stringResource(Res.string.law_held, until), color = c.warn, fontSize = 12.sp)
+                            }
                         }
                         Text(
                             when {
                                 // Past its year but waiting on its era.
-                                !can && !on && city.year >= o.from -> stringResource(Res.string.law_era, stringResource(eraName(Era.of(o.from))))
-                                !can && !on -> stringResource(Res.string.law_from, o.from)
+                                !can && !on && o != held.law && city.year >= o.from -> stringResource(Res.string.law_era, stringResource(eraName(Era.of(o.from))))
+                                !can && !on && o != held.law -> stringResource(Res.string.law_from, o.from)
                                 cost == 0L -> stringResource(Res.string.law_free)
                                 else -> stringResource(Res.string.law_cost, moneyText(cost))
                             },

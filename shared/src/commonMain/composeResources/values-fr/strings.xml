@@ -680,6 +680,16 @@
     <string name="speed_faster">Plus rapide</string>
     <string name="speed_back_to_normal">Retour à la vitesse normale</string>
     <string name="speed_fastest">Très rapide</string>
+    <string name="speed_top">Vitesse maximale</string>
+    <!-- Running to the new year as fast as the device can, or until something needs the player. -->
+    <string name="skip_ahead">Avance rapide</string>
+    <string name="skip_running">Avance rapide&#160;: %1$s</string>
+    <!-- Read out as it starts, on a button over the whole screen. -->
+    <string name="skip_said">Avance rapide en cours. Appuyez n'importe où pour arrêter</string>
+    <string name="skip_stop">Arrêter</string>
+    <!-- Why it stopped: a line of news or advice, a sentence of its own. -->
+    <string name="skip_stopped">Avance arrêtée. %1$s</string>
+    <string name="skip_year">Avance rapide jusqu'en %1$d</string>
     <!-- On or off, read out on buttons that switch something. -->
     <string name="state_on">Activé</string>
     <string name="state_off">Désactivé</string>
@@ -1266,6 +1276,8 @@
     <!-- An ordinance not yet possible: the year it can first be passed. -->
     <string name="law_from">Dès %1$d</string>
     <string name="law_era">Ère&#160;: %1$s</string>
+    <!-- An ordinance the council voted in repealed, and the month it can be passed again. -->
+    <string name="law_held">Élection perdue&#160;: ne peut pas être adopté avant %1$s</string>
     <!-- What an ordinance costs a month at the town's size now. -->
     <string name="law_cost">%1$s par mois</string>
     <string name="law_free">Sans frais</string>
@@ -1559,6 +1571,9 @@
     <string name="concern_air">Qualité de l'air</string>
     <string name="concern_housing">Logement</string>
     <string name="advice_unhappy">Les habitants sont mécontents, surtout côté %1$s</string>
+    <string name="advice_hoard">Trop d'argent dort en banque&#160;: baissez les taxes ou dépensez-le</string>
+    <!-- %1$d is points of approval, 5 or more. -->
+    <string name="hoard_costs">Taxes&#160;: l'argent en banque enlève %1$d à l'approbation</string>
     <string name="petitions">Pétitions</string>
     <string name="petitions_none">Aucune pétition</string>
     <string name="petition_until">%1$s, d'ici %2$s</string>
@@ -1583,7 +1598,10 @@
     <string name="hold_elections">Tenir des élections</string>
     <string name="next_election">Prochaine en novembre %1$d</string>
     <string name="grants_this_term">Subventions versées durant ce mandat&#160;: %1$d</string>
-    <string name="taxes_capped">Taxes plafonnées à %1$d&#160;% jusqu'à %2$s</string>
+    <string name="bonds_held">Élection perdue&#160;: aucune nouvelle obligation jusqu'à %1$s</string>
+    <string name="election_people">Dès qu'il y a %1$d habitants</string>
+    <string name="election_vote">Vote actuel&#160;: %1$d&#160;%, et %2$d&#160;% suffit pour gagner</string>
+    <string name="taxes_capped">Élection perdue&#160;: taxes plafonnées à %1$d&#160;% jusqu'à %2$s</string>
     <string name="district_mood_map">%1$s&#160;: %2$d, %3$s</string>
     <string name="district_mood">Humeur %1$d, surtout mécontents côté %2$s</string>
     <string name="protest">Des manifestants bloquent les travaux</string>
@@ -1595,6 +1613,9 @@
     <string name="event_grant_paid">La subvention pour %1$s est versée</string>
     <string name="event_grant_lapsed">La subvention pour %1$s a expiré</string>
     <string name="event_election_won">Le conseil est réélu</string>
+    <string name="event_election_near">Élection d'ici un an&#160;: le vote serait de %1$d&#160;%, et il faut %2$d&#160;% pour gagner. Ce qui dérange le plus&#160;: %3$s</string>
+    <string name="event_election_lost_limits">Le conseil est défait avec %1$d&#160;%. Pendant quatre ans, les taxes sont plafonnées à %2$d&#160;% et aucune obligation ne peut être émise</string>
+    <string name="event_election_lost_repeal">Le conseil est défait avec %1$d&#160;%. Pendant quatre ans, les taxes sont plafonnées à %2$d&#160;% et aucune obligation ne peut être émise. Règlement abrogé&#160;: %3$s</string>
     <string name="event_election_lost">Le conseil est défait, et les taxes sont plafonnées pendant quatre ans</string>
     <!-- Living people and land -->
     <string name="plant_trees">Planter des arbres</string>

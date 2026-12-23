@@ -94,7 +94,8 @@ tab labels stay about as short as the English ones, since they have to fit.
 | Map views, the strip, tray, tab | Vues, la barre, le plateau, onglet |
 | Help, Settings, Menu, Save, Load, New city, Main screen | Aide, Paramètres, Menu, Enregistrer, Charger, Nouvelle ville, Écran principal |
 | Open a town, Share this town, Picture of the town | Ouvrir une ville, Partager cette ville, Photo de la ville |
-| Pause, speed, slow, normal, fast, faster, fastest | Pause, vitesse, lente, normale, rapide, plus rapide, très rapide |
+| Pause, speed, slow, normal, fast, faster, fastest, top speed | Pause, vitesse, lente, normale, rapide, plus rapide, très rapide, vitesse maximale |
+| Skip ahead | Avance rapide |
 | Undo, redo | Annuler, rétablir |
 | tap, drag (phone); click (computer) | toucher, glisser; cliquer |
 

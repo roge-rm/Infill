@@ -52,6 +52,9 @@ enum class AdviceKind {
     /** People are sleeping rough, more than shelters take in. */
     ROUGH_SLEEPERS,
 
+    /** An election within a year that the town would lose now; [Advice.count] is the vote and [Advice.concern] what people mind most. */
+    ELECTION,
+
     /** People think poorly of how the town's run; [Advice.concern] is what they mind most. */
     UNHAPPY,
 
@@ -63,6 +66,9 @@ enum class AdviceKind {
 
     /** All a tower's waiting for is ladders that reach it. */
     NO_LADDERS,
+
+    /** The town's banked far more than it needs while it taxes, and people mind. */
+    HOARD,
 }
 
 /** Why a shop, works, office or farm is short of staff. */
@@ -77,8 +83,8 @@ enum class StaffShort {
     SCHOOLING,
 }
 
-/** One piece of advice: what, which zone it's about if any, a place to look at (-1 if none), and for [AdviceKind.UNHAPPY] the complaint. */
-class Advice(val kind: AdviceKind, val zone: Byte = Zone.NONE, val x: Int = -1, val y: Int = -1, val concern: Concern? = null)
+/** One piece of advice: what, which zone it's about if any, a place to look at (-1 if none), and for [AdviceKind.UNHAPPY] and [AdviceKind.ELECTION] the complaint, with the vote as [count]. */
+class Advice(val kind: AdviceKind, val zone: Byte = Zone.NONE, val x: Int = -1, val y: Int = -1, val concern: Concern? = null, val count: Int = 0)
 
 /** Where a zone's demand comes from, for the Demand window. */
 enum class DemandSource {

@@ -11,7 +11,15 @@ import com.rm.infill.sim.City
 import com.rm.infill.sim.CityEvent
 import com.rm.infill.sim.Plan
 import com.rm.infill.sim.SaveGame
+import com.rm.infill.sim.SkipAhead
+import com.rm.infill.sim.SkipStop
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /**
  * The city as the UI sees it. The town's days are worked out on their own
@@ -36,6 +44,11 @@ class GameState(val city: City) {
 
     /** What the days raised, waiting for the screen to take it. */
     private val events = ArrayList<CityEvent>()
+
+    /** How the town stood before the days whose news the player hasn't had, or null if it's all told. For a skip started just then. */
+    @Volatile
+    var untold: SkipAhead.Stand? = null
+        private set
 
     /**
      * The town's day, month and year as the last [advance] left them, for the
@@ -137,6 +150,8 @@ class GameState(val city: City) {
     fun takeEvents(onEvent: (CityEvent) -> Unit) {
         val got = tryLocked {
             city.takeEvents { events += it }
+            // In the middle of a month's turn there's more to come of it.
+            if (!city.midDay) untold = null
             events.toList().also { events.clear() }
         } ?: return
         got.forEach(onEvent)
@@ -149,17 +164,59 @@ class GameState(val city: City) {
      */
     suspend fun advance(days: Int, onEvent: (CityEvent) -> Unit = {}): Boolean {
         if (days <= 0) return false
-        val newMonth = try {
+        val newMonth = onSim {
+            val before = city.month
+            if (untold == null) untold = SkipAhead.Stand(city)
+            repeat(days) { city.tick() }
+            city.takeEvents { events += it }
+            city.month != before
+        }
+        revision++
+        takeEvents(onEvent)
+        return newMonth
+    }
+
+    /**
+     * Moves the town on as [advance] does, a day at a time with [skip]
+     * watching, and stops on the day it says to, or before the first if days
+     * the sim had already brought something to stop for. Otherwise it stops after
+     * [SKIP_LOT] or as the month turns, for the screen to show how far it's
+     * got. Gives why it's to stop, if it is, once the news is told.
+     */
+    suspend fun skip(skip: SkipAhead, onEvent: (CityEvent) -> Unit = {}): SkipStop? {
+        val stop = onSim {
+            skip.begin(city, untold)
+            city.takeEvents { events += it }
+            val from = TimeSource.Monotonic.markNow()
+            var stop = skip.day(city, events)
+            while (stop == null) {
+                // Lets the screen in between the days.
+                city.between()
+                val news = ArrayList<CityEvent>()
+                city.tick()
+                city.takeEvents { news += it }
+                events += news
+                stop = skip.day(city, news)
+                if (city.day == 1 || from.elapsedNow() >= SKIP_LOT) break
+            }
+            stop
+        }
+        revision++
+        takeEvents(onEvent)
+        return stop
+    }
+
+    /** Runs [work] on the sim's own thread with the town held, then notes the date it reached. */
+    private suspend fun <T> onSim(work: () -> T): T =
+        try {
             withContext(simDispatcher) {
                 locked {
-                    val before = city.month
-                    repeat(days) { city.tick() }
-                    city.takeTownChanges { changed += it }
-                    city.takeEvents { events += it }
-                    reached[0] = city.day
-                    reached[1] = city.month
-                    reached[2] = city.year
-                    city.month != before
+                    work().also {
+                        city.takeTownChanges { changed += it }
+                        reached[0] = city.day
+                        reached[1] = city.month
+                        reached[2] = city.year
+                    }
                 }
             }
         } finally {
@@ -168,13 +225,42 @@ class GameState(val city: City) {
             shownMonth = reached[1]
             shownYear = reached[2]
         }
-        revision++
-        takeEvents(onEvent)
-        return newMonth
+
+    /**
+     * Runs [block] holding the town at the end of a day, waiting for the sim to
+     * finish the one it's on, the turn of a month included. Not from inside
+     * [locked], or the sim could never finish.
+     */
+    fun <T> whole(block: () -> T): T {
+        while (true) locked { if (!city.midDay) return block() }
     }
 
-    /** The town written out for saving, waiting for the sim to finish the day it's on. */
-    fun saveBytes(): ByteArray = locked { SaveGame.write(city) }
+    /** [whole], or null without running [block] if the sim isn't done [within] this long. */
+    private fun <T : Any> wholeWithin(within: Duration, block: () -> T): T? {
+        val from = TimeSource.Monotonic.markNow()
+        while (true) {
+            val left = (within - from.elapsedNow()).inWholeMilliseconds
+            if (left <= 0 || !lock.tryLock(left)) return null
+            try {
+                if (!city.midDay) return block()
+            } finally {
+                lock.unlock()
+            }
+        }
+    }
+
+    /** The town written out for saving, at the end of a day. */
+    fun saveBytes(): ByteArray = whole { SaveGame.write(city) }
+
+    /**
+     * Saves with [write], for when there's little time: the town's waited for
+     * no longer than [within]. If the sim's still in a month's turn then, it's
+     * saved on the sim's thread as soon as that's done.
+     */
+    fun saveSoon(within: Duration, write: (ByteArray) -> Unit) {
+        val bytes = wholeWithin(within) { SaveGame.write(city) }
+        if (bytes != null) write(bytes) else CoroutineScope(simDispatcher).launch { write(saveBytes()) }
+    }
 
     /** The same, worked out on the sim's thread so the screen carries on meanwhile. */
     suspend fun saveBytesAway(): ByteArray = withContext(simDispatcher) { saveBytes() }
@@ -244,3 +330,6 @@ class GameState(val city: City) {
         return true
     }
 }
+
+/** How long the days of a skip run before the screen's shown them. It changes only how often it's shown, never the days. */
+private val SKIP_LOT = 100.milliseconds

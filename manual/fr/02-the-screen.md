@@ -6,7 +6,8 @@
 En haut, de gauche à droite :
 
 - Le menu.
-- La pause et la vitesse. En vitesse lente, un mois dure vingt minutes, en normale dix, en rapide deux minutes et demie, en plus rapide une, et en très rapide 20 secondes. Sur un téléphone ou une tablette lents, la vitesse très rapide va aussi vite que l'appareil le permet avec une grande ville. Maintenez le bouton de vitesse pour revenir directement à normale.
+- La pause et la vitesse. En vitesse lente, un mois dure vingt minutes, en normale dix, en rapide deux minutes et demie, en plus rapide une, en très rapide 20 secondes, et en vitesse maximale six. Avec une grande ville, les plus rapides vont aussi vite que l'appareil le permet. En vitesse maximale, la carte reste en plein jour et sous un ciel clair. Maintenez le bouton de vitesse pour revenir directement à normale.
+- **Avance rapide**, voir plus bas. Sur un téléphone étroit où il n'y a pas de place, elle est dans le menu.
 - **Vue**, pour les vues décrites plus bas.
 - La date. Touchez-la pour voir l'ère et ce qu'il faut pour la suivante.
 - La météo et la température.
@@ -17,6 +18,19 @@ En haut, de gauche à droite :
 Sur un téléphone tenu à la verticale, la barre tient sur deux lignes, autour de la caméra, et annuler et rétablir s'y trouvent.
 
 Sous la barre se trouve la ligne de conseils, et en dessous, les nouvelles à mesure qu'elles arrivent : un incendie, une conduite qui éclate, une nouvelle ère. Touchez l'une ou l'autre pour aller à l'endroit.
+
+## Avance rapide
+
+**Avance rapide** fait filer la ville jusqu'au 1er janvier aussi vite que l'appareil le peut, dans la même lumière du jour, puis met en pause. Un toucher, un clic, une touche ou un bouton l'arrête avant. Elle s'arrête aussi, et dit pourquoi, pour :
+
+- L'argent qui manque, ou la mise sous tutelle.
+- Une pétition ou une subvention offerte.
+- L'annonce d'une élection un an d'avance, et son résultat.
+- Une inondation, un coup de vent, une onde de tempête, un tremblement de terre, un accident nucléaire ou une épidémie. Elle ne s'arrête pas pour les incendies ni les accidents d'usine.
+- Une nouvelle ère, ou un défi réussi ou échoué.
+- Un nouveau conseil sur l'électricité, l'eau, les ordures, l'accès à la ville, une élection que vous perdriez ou des habitants mécontents.
+
+Elle fonctionne aussi à partir d'une pause, mais pas avec le menu ou une fenêtre par-dessus la carte.
 
 ## Outils
 
@@ -65,7 +79,7 @@ Toute la partie peut se jouer au clavier.
 - [ et ] passent d'un choix du plateau à l'autre, et , et . d'un onglet à l'autre.
 - Tab passe d'un bouton de l'écran à l'autre, Entrée en active un, et Échap revient à la carte. Une fenêtre ouverte au clavier commence sur son premier bouton, et Échap la ferme.
 - B, G, P et N ouvrent le Budget, les Graphiques, les Habitants et la Demande, U les Règlements, H la Chronique et R l'Opinion. V passe d'une vue à l'autre.
-- Espace met en pause. Maj avec 1 à 5 règle la vitesse.
+- Espace met en pause. Maj avec 1 à 6 règle la vitesse, et J lance l'avance rapide.
 - Échap ferme ce qui est ouvert, puis range l'outil, puis ouvre le menu.
 - Ctrl et Z annule, et Ctrl et Y ou Ctrl, Maj et Z rétablit.
 
@@ -82,7 +96,7 @@ La partie peut aussi se jouer avec une manette. **Manette**, sous **Touches** da
 - LB et RB passent d'un bouton de la barre d'outils à l'autre. LT et RT passent d'un choix du plateau à l'autre, jusqu'à l'onglet suivant après le dernier.
 - X choisit Inspecter, et Y va aux boutons d'outils : la croix passe de l'un à l'autre, A en choisit un et B revient à la carte.
 - Enfoncer les leviers zoome, le gauche en arrière et le droit en avant. Select tenu, le haut et le bas de la croix zooment aussi, la gauche et la droite changent d'onglet, et LT et RT rendent une zone moins ou plus dense.
-- Start ouvre le menu, et Select appuyé seul passe d'une vue à l'autre.
+- Start ouvre le menu, et Select appuyé seul passe d'une vue à l'autre. Start avec Select tenu lance l'avance rapide.
 
 **Classique**, pour une croix, quatre boutons, L et R, Start et Select : la même chose, mais L et R passent d'un bouton de la barre à l'autre, et Select tenu, ils passent d'un choix à l'autre, le haut et le bas zooment, et X et Y rendent une zone moins ou plus dense.
 
@@ -90,7 +104,7 @@ La partie peut aussi se jouer avec une manette. **Manette**, sous **Touches** da
 
 **Main droite** : la même chose avec les quatre boutons comme directions, Y en haut, A en bas, X à gauche et B à droite, R et la gâchette droite au lieu de L et de la gauche, et Start au lieu de Select. Cliquer le levier droit choisit Inspecter, et avec Start tenu il passe d'une vue de la carte à l'autre.
 
-Dans une fenêtre, les directions passent d'un bouton à l'autre, Utiliser en active un et Retour la ferme. Choisir un bouton soi-même sous **Touches** rend la disposition personnalisée.
+Dans une fenêtre, les directions passent d'un bouton à l'autre, Utiliser en active un et Retour la ferme. Choisir un bouton soi-même sous **Touches** rend la disposition personnalisée. Les dispositions à une main n'ont plus de bouton libre pour **Avance rapide** : utilisez celui de la barre ou choisissez le vôtre.
 
 ## TalkBack
 

@@ -54,7 +54,7 @@ enum class PadScheme(val plain: Map<PadButton, KeyAction>, val withSelect: Map<P
         ),
         mapOf(
             PadButton.Up to KeyAction.ZoomIn, PadButton.Down to KeyAction.ZoomOut, PadButton.Left to KeyAction.PrevTab, PadButton.Right to KeyAction.NextTab,
-            PadButton.LT to KeyAction.PrevDensity, PadButton.RT to KeyAction.NextDensity,
+            PadButton.LT to KeyAction.PrevDensity, PadButton.RT to KeyAction.NextDensity, PadButton.Start to KeyAction.SkipAhead,
         ),
     ),
 
@@ -73,7 +73,7 @@ enum class PadScheme(val plain: Map<PadButton, KeyAction>, val withSelect: Map<P
         mapOf(
             PadButton.LB to KeyAction.PrevChoice, PadButton.RB to KeyAction.NextChoice,
             PadButton.Up to KeyAction.ZoomIn, PadButton.Down to KeyAction.ZoomOut, PadButton.Left to KeyAction.PrevTab, PadButton.Right to KeyAction.NextTab,
-            PadButton.X to KeyAction.PrevDensity, PadButton.Y to KeyAction.NextDensity,
+            PadButton.X to KeyAction.PrevDensity, PadButton.Y to KeyAction.NextDensity, PadButton.Start to KeyAction.SkipAhead,
         ),
     ),
 
@@ -238,6 +238,24 @@ object Pad {
     private const val DEAD = 0.2f
     private const val FLICK = 0.5f
     private const val LET_GO = 0.3f
+}
+
+/** The sticks and a skip: a fresh push of either stops it, and then they're [spent] till both are back in the middle. */
+internal class SkipSticks {
+    var spent by mutableStateOf(false)
+        private set
+    private var left = false
+    private var right = false
+
+    /** Told whether each stick's off the middle and whether a skip's on. Says whether to stop it. */
+    fun moved(left: Boolean, right: Boolean, skipping: Boolean): Boolean {
+        val fresh = left && !this.left || right && !this.right
+        this.left = left
+        this.right = right
+        if (!left && !right) spent = false
+        else if (skipping) spent = true
+        return skipping && fresh
+    }
 }
 
 /**

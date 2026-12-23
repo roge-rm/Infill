@@ -222,7 +222,7 @@ fun summaryLine(s: SaveSummary): String {
 @Composable
 fun NewCityScreen(
     firstTown: Boolean,
-    onStart: (name: String, seed: Long, options: TerrainOptions, grid: Int, side: Int, guide: Boolean, sandbox: Boolean) -> Unit,
+    onStart: (name: String, seed: Long, options: TerrainOptions, grid: Int, side: Int, guide: Boolean, sandbox: Boolean, elections: Boolean) -> Unit,
     onChallenge: (com.rm.infill.sim.Challenge) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -248,6 +248,9 @@ fun NewCityScreen(
     var guide by remember { mutableStateOf(firstTown) }
     var challenge by remember { mutableStateOf(false) }
     var sandbox by remember { mutableStateOf(false) }
+    // On except in a sandbox, until it's switched by hand.
+    var electionsPicked by remember { mutableStateOf<Boolean?>(null) }
+    val elections = electionsDefault(electionsPicked, sandbox && !region)
     LaunchedEffect(seed, water, trees, river, climate, region, side, grid, sea, seaSides) {
         // A moment's wait, so holding a button doesn't make a map for every step.
         delay(120)
@@ -342,12 +345,13 @@ fun NewCityScreen(
         val toggles = buildList<Triple<String, Boolean, (Boolean) -> Unit>> {
             add(Triple(stringResource(Res.string.river), river) { river = it })
             add(Triple(stringResource(Res.string.earthquakes), quakes) { quakes = it })
+            add(Triple(stringResource(Res.string.elections), elections) { electionsPicked = it })
             if (!region) {
                 add(Triple(stringResource(Res.string.sandbox), sandbox) { sandbox = it })
                 add(Triple(stringResource(Res.string.show_me_how), guide) { guide = it })
             }
         }
-        for (row in if (wide) listOf(toggles) else toggles.chunked(2)) {
+        for (row in if (wide) toggles.chunked(3) else toggles.chunked(2)) {
             // As tall as the tallest, where a name takes two lines.
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((text, on, set) in row) TogglePill(text, on, Modifier.weight(1f).fillMaxHeight(), set)
@@ -359,7 +363,7 @@ fun NewCityScreen(
             Box(Modifier.weight(1f)) { BigButton(stringResource(Res.string.back), onClick = onBack) }
             Box(Modifier.weight(2f)) {
                 BigButton(stringResource(Res.string.start), primary = true) {
-                    onStart(name.ifBlank { TownNames.make(seed) }, seed, TerrainOptions(water, trees, river, quakes, climate, sea, seaSides), if (region) grid else 0, side, guide && !region, sandbox && !region)
+                    onStart(name.ifBlank { TownNames.make(seed) }, seed, TerrainOptions(water, trees, river, quakes, climate, sea, seaSides), if (region) grid else 0, side, guide && !region, sandbox && !region, elections)
                 }
             }
         }
@@ -371,6 +375,9 @@ fun NewCityScreen(
         BigButton(stringResource(Res.string.back), onClick = onBack)
     } else NewCityLayout(map, title, kinds, identity, options, footer)
 }
+
+/** Whether a new town holds elections: as [picked], or on except in a [sandbox]. */
+internal fun electionsDefault(picked: Boolean?, sandbox: Boolean): Boolean = picked ?: !sandbox
 
 /** How wide the choices have to be for two to a row, and the widest they get above the map. */
 private val PAIRS_FROM = 480.dp
@@ -719,10 +726,13 @@ fun MenuWindow(
     onShare: (() -> Unit)? = null,
     onPicture: (() -> Unit)? = null,
     onAchievements: () -> Unit = {},
+    /** Skipping ahead, when the strip has no room for its button. */
+    onSkip: (() -> Unit)? = null,
 ) {
     val help = LocalHelp.current
     val buttons = buildList {
         add(MenuButton(Res.string.save, Glyph.Check, onSave, primary = true))
+        if (onSkip != null) add(MenuButton(Res.string.skip_ahead, Glyph.Skip, onSkip))
         if (onRegion != null) add(MenuButton(Res.string.menu_region, Glyph.District, onRegion))
         add(MenuButton(Res.string.load, Glyph.List, onLoad))
         add(MenuButton(Res.string.new_city, Glyph.Plus, onNew))
@@ -795,6 +805,7 @@ private val ACTION_NAMES: Map<KeyAction, StringResource> = mapOf(
     KeyAction.PrevDensity to Res.string.key_prev_density,
     KeyAction.NextDensity to Res.string.key_next_density,
     KeyAction.Pause to Res.string.pause,
+    KeyAction.SkipAhead to Res.string.skip_ahead,
     KeyAction.Budget to Res.string.budget,
     KeyAction.Graphs to Res.string.graphs,
     KeyAction.People to Res.string.people,

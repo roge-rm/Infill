@@ -13,6 +13,8 @@ People think about ten things: taxes, jobs, crime, health, power and water, thin
 - **Renewal**: the clearances, jobs and taxes.
 - **Infill** and after: housing, the air and things to do.
 
+People mind a town that taxes them and banks the money. The bank can hold two years of upkeep, or $100,000 if that's more, and nobody minds. Past that it costs approval, up to 20 points at five times as much. It costs less with taxes under 7%, and nothing at 4% or under. **Opinion** and the advice line say so once it costs 5 points. Spend the money or lower taxes and approval comes back. There's none of this in a sandbox town.
+
 Below 40, the advice line says what people are unhappiest about.
 
 The **Mood** view shows how content each home is, red to green. A district's card in the Districts window shows its mood and what its people mind most.
@@ -38,4 +40,15 @@ From the Renewal era on, clearing a heritage building or six or more homes' lots
 
 ## Elections
 
-Turn on **Hold elections** in **Opinion** for an election every four years, in November. Each grant paid since the last election adds 5 to the vote. At 45 or more the council is returned, and higher government offers it the next grant of the era straight away. Below that it's voted out: taxes are capped at 9% for four years, and the new council lets any grant on offer go. Nothing else changes.
+A new town holds an election every four years, in November. The first is in 1904 at the earliest, once the town has 500 people. **Elections** on the new city screen turns them off, and so does **Hold elections** in **Opinion**. They start off in a sandbox, and challenges don't have them.
+
+The vote is the town's approval, plus 5 for each grant paid since the last election. **Opinion** shows what it would be now. At 50 or more the council is returned, and higher government offers it the next grant of the era straight away.
+
+Below 50 the council is voted out. For the next four years:
+
+- Taxes are capped at 7%, or 6% if the last election was lost too.
+- The town can't sell bonds.
+
+The new council also repeals the ordinance that costs the most a month, if there's one that costs money, and lets any grant on offer go. You can't pass that ordinance again until the four years are up. Turning elections off doesn't end the four years early.
+
+The news tells you a year ahead, with the vote as it would be then and what people mind most. If you'd lose, the advice line says so until the election.

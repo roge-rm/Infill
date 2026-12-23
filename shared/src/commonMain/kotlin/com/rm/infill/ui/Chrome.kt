@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import kotlin.math.ceil
@@ -50,6 +51,9 @@ import androidx.compose.ui.unit.sp
 import com.rm.infill.res.Res
 import com.rm.infill.res.unlimited
 import com.rm.infill.res.speed_fastest
+import com.rm.infill.res.speed_top
+import com.rm.infill.res.skip_ahead
+import androidx.compose.ui.layout.layoutId
 import com.rm.infill.res.speed_faster
 import com.rm.infill.res.budget
 import com.rm.infill.res.demand_high
@@ -136,6 +140,10 @@ fun StatusStrip(
     onDemand: () -> Unit = {},
     /** Back to normal speed, from holding the speed button. */
     onNormalSpeed: () -> Unit = {},
+    /** Skipping ahead: whether it is, starting it, and whether its button fits here. */
+    skipping: Boolean = false,
+    onSkip: () -> Unit = {},
+    onSkipFits: (Boolean) -> Unit = {},
 ) {
     val c = Infill.colors
     game.revision
@@ -152,12 +160,17 @@ fun StatusStrip(
         SquareButton(selected = paused, size = button, description = label, onClick = onPause) { tint ->
             PauseIcon(paused, tint, Modifier.size(22.dp))
         }
-        val speedName = stringResource(listOf(Res.string.speed_slow, Res.string.speed_normal, Res.string.speed_fast, Res.string.speed_faster, Res.string.speed_fastest)[speed.coerceIn(0, 4)])
+        val speedName = stringResource(listOf(Res.string.speed_slow, Res.string.speed_normal, Res.string.speed_fast, Res.string.speed_faster, Res.string.speed_fastest, Res.string.speed_top)[speed.coerceIn(0, 5)])
         SquareButton(
             selected = false, size = button, description = stringResource(Res.string.speed), onClick = onSpeed, state = speedName,
             onLongClick = onNormalSpeed, longClickLabel = stringResource(Res.string.speed_back_to_normal),
         ) { tint ->
             SpeedIcon(speed, tint, Modifier.size(22.dp))
+        }
+        Box(Modifier.layoutId(IF_ROOM)) {
+            SquareButton(selected = skipping, size = button, description = stringResource(Res.string.skip_ahead), onClick = onSkip) { tint ->
+                SkipIcon(tint, Modifier.size(22.dp))
+            }
         }
         val viewState = stringResource(if (overlayOn) Res.string.state_on else Res.string.state_off)
         SquareButton(selected = overlayOn, size = button, description = stringResource(Res.string.overlay), onClick = onOverlay, state = viewState) { tint ->
@@ -196,7 +209,7 @@ fun StatusStrip(
             // Across the whole width: the buttons on the left and the date on the right, then the readings spread
             // out under them with undo and redo at the end.
             Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                ClearOf(cameras, gap, Modifier.fillMaxWidth(), pinLast = true) { buttons() }
+                StripRow(cameras, gap, Modifier.fillMaxWidth(), pinLast = true, onFits = onSkipFits) { buttons() }
                 Row(
                     Modifier.fillMaxWidth().padding(start = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -211,11 +224,7 @@ fun StatusStrip(
                 }
             }
         } else {
-            Row(
-                Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(gap),
-            ) {
+            StripRow(emptyList(), gap, Modifier.padding(horizontal = 6.dp, vertical = 4.dp), onFits = onSkipFits) {
                 buttons()
                 readings()
                 if (withHistory) {
@@ -231,31 +240,48 @@ fun StatusStrip(
  * A row of [content] spaced by [spacing], each moved along past any of the
  * [cameras] (stretches across the window, in pixels) it would sit over. With
  * [pinLast], the last one goes at the far end, or as near it as the cameras let it.
+ * Too long for the width, the spacing closes up by half, and if that isn't enough
+ * the one with the [IF_ROOM] id is left out, which [onFits] hears of.
  */
 @Composable
-private fun ClearOf(
+private fun StripRow(
     cameras: List<ClosedFloatingPointRange<Float>>,
     spacing: Dp,
     modifier: Modifier = Modifier,
     pinLast: Boolean = false,
+    onFits: (Boolean) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     var left by remember { mutableFloatStateOf(0f) }
     val sorted = remember(cameras) { cameras.sortedBy { it.start } }
     Layout(content, modifier.onGloballyPositioned { left = it.positionInWindow().x }) { measurables, constraints ->
-        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
-        val space = spacing.roundToPx()
-        val xs = IntArray(placeables.size)
-        var x = 0
-        for ((k, p) in placeables.withIndex()) {
-            for (cam in sorted) {
-                val from = cam.start - left - space
-                val to = cam.endInclusive - left + space
-                if (x < to && x + p.width > from) x = ceil(to).toInt()
+        val all = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        /** Where each goes with [space] between them, and past the end of the last at the end of the array. */
+        fun along(ps: List<Placeable>, space: Int): IntArray {
+            val xs = IntArray(ps.size + 1)
+            var x = 0
+            for ((k, p) in ps.withIndex()) {
+                for (cam in sorted) {
+                    val from = cam.start - left - space
+                    val to = cam.endInclusive - left + space
+                    if (x < to && x + p.width > from) x = ceil(to).toInt()
+                }
+                xs[k] = x
+                x += p.width + space
             }
-            xs[k] = x
-            x += p.width + space
+            xs[ps.size] = x
+            return xs
         }
+        val wide = spacing.roundToPx()
+        val tight = wide / 2
+        fun fits(ps: List<Placeable>, space: Int) = along(ps, space).last() - space <= constraints.maxWidth
+        val fewer = all.filterIndexed { k, _ -> measurables[k].layoutId != IF_ROOM }
+        val roomForAll = fits(all, wide) || fits(all, tight)
+        val placeables = if (roomForAll) all else fewer
+        val space = if (fits(placeables, wide)) wide else tight
+        onFits(roomForAll)
+        val xs = along(placeables, space)
+        var x = xs.last()
         if (pinLast && placeables.isNotEmpty() && constraints.hasBoundedWidth) {
             val k = placeables.size - 1
             val w = placeables[k].width
@@ -274,6 +300,9 @@ private fun ClearOf(
         layout(width, height) { placeables.forEachIndexed { k, p -> p.place(xs[k], (height - p.height) / 2) } }
     }
 }
+
+/** Marks what the strip leaves out when there isn't the width for it. */
+private const val IF_ROOM = "if-room"
 
 /** What the sky is doing, from the day's weather. */
 private fun skyOf(fog: Boolean, precipitation: Precipitation, cloud: Int, night: Boolean): Sky = when {

@@ -217,6 +217,9 @@ class Region(val name: String, val seed: Long, val land: TerrainOptions, val siz
 
     private var whole: CityMap? = null
 
+    /** Whether towns founded here hold elections from the start. */
+    var elections = false
+
     /** The region's land, made once. */
     fun whole(): CityMap = whole ?: CityMap(size * side, size * side).also {
         TerrainGen.generate(it, seed, land, size)
@@ -227,6 +230,7 @@ class Region(val name: String, val seed: Long, val land: TerrainOptions, val siz
     fun found(square: Int, townName: String, regionFile: String): City {
         val c = City(seed + 7919L * (square + 1), side, side, land)
         c.name = townName
+        c.elections = elections
         val all = whole()
         val x0 = (square % size) * side
         val y0 = (square / size) * side
@@ -354,6 +358,8 @@ class Region(val name: String, val seed: Long, val land: TerrainOptions, val siz
         w.int(land.sea.ordinal)
         // Since version 8: the sides chosen for the sea.
         w.int(land.seaSides)
+        // Since version 9: whether its new towns hold elections.
+        w.bool(elections)
         for (t in towns) {
             w.bool(t != null)
             if (t == null) continue
@@ -379,7 +385,7 @@ class Region(val name: String, val seed: Long, val land: TerrainOptions, val siz
         val SIDES = listOf(64, 96, 128, 192, 256)
 
         private const val MAGIC = 0x494E5247 // "INRG"
-        private const val VERSION = 8
+        private const val VERSION = 9
 
         fun read(bytes: ByteArray): Region {
             val r = SaveReader(bytes)
@@ -396,6 +402,7 @@ class Region(val name: String, val seed: Long, val land: TerrainOptions, val siz
                 if (grid !in GRIDS || side !in SIDES) throw SaveError("a region of a size it can't be")
                 val sides = if (version >= 8) r.int() else 0
                 val region = Region(name, seed, land.copy(sea = sea, seaSides = sides), grid, side)
+                if (version >= 9) region.elections = r.bool()
                 for (k in region.towns.indices) {
                     if (!r.bool()) continue
                     val townName = r.string(); val file = r.string(); val year = r.int(); val month = r.int(); val people = r.int()

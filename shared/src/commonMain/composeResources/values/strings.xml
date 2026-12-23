@@ -681,6 +681,16 @@
     <string name="speed_faster">Faster</string>
     <string name="speed_back_to_normal">Back to normal speed</string>
     <string name="speed_fastest">Fastest</string>
+    <string name="speed_top">Top speed</string>
+    <!-- Running to the new year as fast as the device can, or until something needs the player. -->
+    <string name="skip_ahead">Skip ahead</string>
+    <string name="skip_running">Skipping ahead: %1$s</string>
+    <!-- Read out as it starts, on a button over the whole screen. -->
+    <string name="skip_said">Skipping ahead. Press anything to stop</string>
+    <string name="skip_stop">Stop</string>
+    <!-- Why it stopped: a line of news or advice, a sentence of its own. -->
+    <string name="skip_stopped">Stopped skipping. %1$s</string>
+    <string name="skip_year">Skipped ahead to %1$d</string>
     <!-- On or off, read out on buttons that switch something. -->
     <string name="state_on">On</string>
     <string name="state_off">Off</string>
@@ -1267,6 +1277,8 @@
     <!-- An ordinance not yet possible: the year it can first be passed. -->
     <string name="law_from">From %1$d</string>
     <string name="law_era">Era: %1$s</string>
+    <!-- An ordinance the council voted in repealed, and the month it can be passed again. -->
+    <string name="law_held">Election lost: can't be passed until %1$s</string>
     <!-- What an ordinance costs a month at the town's size now. -->
     <string name="law_cost">%1$s a month</string>
     <string name="law_free">No cost</string>
@@ -1561,6 +1573,9 @@
     <string name="concern_air">The air</string>
     <string name="concern_housing">Housing</string>
     <string name="advice_unhappy">People are unhappy, most of all about %1$s</string>
+    <string name="advice_hoard">People mind the money in the bank: lower taxes or spend it</string>
+    <!-- %1$d is points of approval, 5 or more. -->
+    <string name="hoard_costs">Taxes: the money in the bank takes %1$d off approval</string>
     <string name="petitions">Petitions</string>
     <string name="petitions_none">No petitions</string>
     <string name="petition_until">%1$s, by %2$s</string>
@@ -1585,7 +1600,10 @@
     <string name="hold_elections">Hold elections</string>
     <string name="next_election">Next in November %1$d</string>
     <string name="grants_this_term">Grants paid this term: %1$d</string>
-    <string name="taxes_capped">Taxes capped at %1$d% until %2$s</string>
+    <string name="bonds_held">Election lost: no new bonds until %1$s</string>
+    <string name="election_people">Once there are %1$d people</string>
+    <string name="election_vote">Vote now: %1$d%, and %2$d% wins</string>
+    <string name="taxes_capped">Election lost: taxes capped at %1$d% until %2$s</string>
     <string name="district_mood_map">%1$s: %2$d, %3$s</string>
     <string name="district_mood">Mood %1$d, unhappiest about %2$s</string>
     <string name="protest">Protesters are stopping the works</string>
@@ -1597,6 +1615,9 @@
     <string name="event_grant_paid">The grant toward %1$s is paid</string>
     <string name="event_grant_lapsed">The grant toward %1$s has lapsed</string>
     <string name="event_election_won">The council is returned</string>
+    <string name="event_election_near">Election within a year: the vote would be %1$d%, and %2$d% wins. What people mind most: %3$s</string>
+    <string name="event_election_lost_limits">The council is voted out with %1$d%. For four years taxes are capped at %2$d% and no bonds can be sold</string>
+    <string name="event_election_lost_repeal">The council is voted out with %1$d%. For four years taxes are capped at %2$d% and no bonds can be sold. Repealed: %3$s</string>
     <string name="event_election_lost">The council is voted out, and taxes are capped for four years</string>
     <!-- Living people and land -->
     <string name="plant_trees">Plant trees</string>

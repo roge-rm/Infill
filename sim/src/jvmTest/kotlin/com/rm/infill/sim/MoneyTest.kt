@@ -89,4 +89,33 @@ class MoneyTest {
         if (c.stats.goodsExported.sum() > 0) assertTrue(c.stats.tradeIncome > 0)
         assertEquals((c.stats.goodsExported.sum() * Balance.TRADE_RATE).toLong(), c.stats.tradeIncome)
     }
+
+    private fun City.recount() = City::class.java.declaredMethods.first { it.name.startsWith("money") && it.parameterCount == 1 }.apply { isAccessible = true }.invoke(this, false)
+
+    @Test
+    fun whatIsntStaffCostsMoreThroughTheCentury() {
+        // A new town's first twenty years are as cheap as the first.
+        for (y in 1900..Balance.KEEP_FROM) assertEquals(100, Balance.keep(y), "$y")
+        assertTrue(Balance.keep(1950) > Balance.keep(1920))
+        // Never faster than wages.
+        for (y in 1900..2040) assertTrue(Balance.keep(y) <= Balance.wages(y), "$y")
+        val c = town()
+        c.months(2)
+        val field = City::class.java.getDeclaredField("year").apply { isAccessible = true }
+        val s = c.stats
+        // Fuel stays as it is, so the power stations go up by less than the roads.
+        val fuel = c.allBuildings.filter { it.type == BuildingType.COAL_PLANT }.sumOf { c.fuelCost(it) }
+        assertTrue(fuel > 0)
+        field.setInt(c, 1905)
+        c.recount()
+        val roads = s.roadUpkeep
+        val power = s.powerUpkeep
+        val water = s.waterUpkeep
+        field.setInt(c, 2005)
+        c.recount()
+        val keep = Balance.keep(2005) / 100.0
+        assertTrue(kotlin.math.abs(s.roadUpkeep - roads * keep) <= 2, "$roads to ${s.roadUpkeep}")
+        assertTrue(kotlin.math.abs(s.waterUpkeep - water * keep) <= 2, "$water to ${s.waterUpkeep}")
+        assertTrue(kotlin.math.abs(s.powerUpkeep - fuel - (power - fuel) * keep) <= 2, "$power to ${s.powerUpkeep}, fuel $fuel")
+    }
 }

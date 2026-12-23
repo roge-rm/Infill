@@ -7,7 +7,7 @@ Infill commence en mai 1900 avec 20 000 $ et un terrain vide. Une nouvelle vil
 
 ## Pour commencer
 
-Au premier écran, **Nouvelle ville** crée une nouvelle ville. Choisissez un nom, un numéro de carte et le terrain : la taille de la ville, la mer, le climat, la quantité d'eau et de bois, une rivière, et s'il y a des tremblements de terre. Pour une **Côte**, choisissez les côtés qui donnent sur la mer : nord, est, sud ou ouest, autant que vous voulez. L'aperçu montre le terrain à mesure que vous le changez; touchez-le, ou la flèche au bout du numéro de carte, pour une autre carte, et la flèche près du nom pour un autre nom. Rivière, tremblements de terre, bac à sable et **Montrez-moi comment commencer** sont allumés quand ils sont activés. **Montrez-moi comment commencer** vous guide pas à pas dans votre première ville; c'est activé pour la première. **Bac à sable** crée une ville où tout peut être construit dès le départ et où rien ne coûte d'argent. **Commencer** ouvre la ville, en pause.
+Au premier écran, **Nouvelle ville** crée une nouvelle ville. Choisissez un nom, un numéro de carte et le terrain : la taille de la ville, la mer, le climat, la quantité d'eau et de bois, une rivière, et s'il y a des tremblements de terre. Pour une **Côte**, choisissez les côtés qui donnent sur la mer : nord, est, sud ou ouest, autant que vous voulez. L'aperçu montre le terrain à mesure que vous le changez; touchez-le, ou la flèche au bout du numéro de carte, pour une autre carte, et la flèche près du nom pour un autre nom. Rivière, tremblements de terre, élections, bac à sable et **Montrez-moi comment commencer** sont allumés quand ils sont activés. Avec **Élections**, la ville vote pour ou contre vous aux quatre ans (voir Opinion publique). **Montrez-moi comment commencer** vous guide pas à pas dans votre première ville; c'est activé pour la première. **Bac à sable** crée une ville où tout peut être construit dès le départ et où rien ne coûte d'argent. **Commencer** ouvre la ville, en pause.
 
 **Une région de villes** crée plutôt un ensemble de villes côte à côte sur un même terrain. Voyez la section Régions.
 
@@ -44,7 +44,7 @@ Chaque mois, la ville perçoit les taxes et paie l'entretien de tout ce que vous
 
 ## Temps et vitesse
 
-Chaque mois dure un jour et une nuit à l'écran. Le bouton dans la barre met en pause, et le bouton de vitesse à côté passe d'une vitesse à l'autre. Maintenez-le pour revenir à la vitesse normale. Quand une nouvelle ère arrive, la partie se met en pause et dit ce qu'elle apporte.
+Chaque mois dure un jour et une nuit à l'écran. Le bouton dans la barre met en pause, et le bouton de vitesse à côté passe d'une vitesse à l'autre. Maintenez-le pour revenir à la vitesse normale. **Avance rapide**, à côté, file jusqu'au nouvel an aussi vite que l'appareil le peut, et s'arrête avant si quelque chose demande votre attention (voir L'écran). Quand une nouvelle ère arrive, la partie se met en pause et dit ce qu'elle apporte.
 
 La nuit, les fenêtres des bâtiments habités s'allument, puis s'éteignent peu à peu au fil de la soirée et se rallument avant l'aube. Les réverbères passent du gaz à l'électricité, puis au sodium orangé et aux DEL blanches au fil des ères. Les phares, les feux et les sirènes se voient dans le noir.
 

@@ -1384,8 +1384,12 @@ object Balance {
     const val PROTEST_COST = 3
     const val PROTEST_BELOW = 40
 
-    /** Elections every four years in November: the council's returned at this approval; otherwise taxes are capped for a term. */
-    const val ELECTION_WIN = 45
+    /** Elections every four years in November: the council's returned at this vote; otherwise the town's held back for a term. */
+    const val ELECTION_WIN = 50
+
+    /** The town's age in years before its first election, and the people it takes to hold one. */
+    const val ELECTION_AGE = 4
+    const val ELECTION_PEOPLE = 500
     /** A grant paid or lapsed moves approval this much, and each paid in a council's term adds this to its vote. */
     const val GRANT_APPROVAL_CHANGE = 3
     const val GRANT_VOTE = 5
@@ -1471,7 +1475,10 @@ object Balance {
     /** A household's wealth follows its adults' schooling, a step about once in this many months. */
     const val MOBILITY_ODDS = 36
     const val ELECTION_YEARS = 4
-    const val CAPPED_TAX = 9
+    /** The most tax after a lost election, after a second in a row, and in a save from before version 57. */
+    const val CAPPED_TAX = 7
+    const val CAPPED_TAX_AGAIN = 6
+    const val CAPPED_TAX_OLD = 9
     const val RATING_DROP_MONTHS = 3
     const val RATING_RISE_MONTHS = 24
     const val BOND_MOST = 25L
@@ -1509,6 +1516,31 @@ object Balance {
         for (k in 1 until WAGE_YEARS.size) if (year <= WAGE_YEARS[k]) return WAGES[k - 1] + (WAGES[k] - WAGES[k - 1]) * (year - WAGE_YEARS[k - 1]) / (WAGE_YEARS[k] - WAGE_YEARS[k - 1])
         return WAGES.last()
     }
+
+    /**
+     * What everything that isn't staff costs to keep in [year], in percent of
+     * its first price: roads, rail, water, power stations apart from fuel,
+     * transit, garbage, phones, ports and airports. It goes up by [KEEP_RISE]
+     * percent of the rise in [wages] since [KEEP_FROM], so a new town's early
+     * years stay cheap.
+     */
+    fun keep(year: Int): Int = 100 + maxOf(0, wages(year) - wages(KEEP_FROM)) * KEEP_RISE / 100
+    const val KEEP_FROM = 1920
+    const val KEEP_RISE = 50
+
+    /**
+     * A hoard: what the town has banked past [HOARD_FREE] months of upkeep, or
+     * [HOARD_FLOOR] if that's more, costs approval, up to [HOARD_COST] points
+     * at [HOARD_FULL] times what's free. Nobody minds at [HOARD_LOW_TAX]
+     * percent tax or less, and it counts in full from [DEFAULT_TAX].
+     */
+    const val HOARD_FREE = 24L
+    const val HOARD_FLOOR = 100_000L
+    const val HOARD_FULL = 5L
+    const val HOARD_COST = 20
+    const val HOARD_LOW_TAX = 4
+    /** The points lost to a hoard before the advice line and the Opinion window say so. */
+    const val HOARD_TOLD = 5
 
     /** What a building's land adds to its taxes: [WORTH_BASE] plus its land value over [WORTH_PER], in hundredths. */
     const val WORTH_BASE = 0.55

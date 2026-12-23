@@ -1,6 +1,7 @@
 package com.rm.infill.platform
 
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -11,6 +12,7 @@ actual class SimLock actual constructor() {
     actual fun lock() = lock.lock()
     actual fun unlock() = lock.unlock()
     actual fun tryLock(): Boolean = lock.tryLock()
+    actual fun tryLock(ms: Long): Boolean = lock.tryLock(ms, TimeUnit.MILLISECONDS)
 }
 
 actual val simDispatcher: CoroutineDispatcher =

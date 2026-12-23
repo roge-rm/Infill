@@ -83,7 +83,7 @@ class Graphics(val level: GraphicsLevel) {
 
     companion object {
         /** About half past ten. */
-        private const val FIXED_STEP = 14
+        const val FIXED_STEP = 14
 
         /**
          * From this speed up a day goes by too quickly to bake the shadows

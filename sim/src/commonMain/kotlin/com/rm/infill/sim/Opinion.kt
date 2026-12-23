@@ -50,21 +50,36 @@ object Opinion {
 
     fun weights(era: Era): IntArray = WEIGHTS.getValue(era)
 
-    /** The approval the [scores] come to in [era], each 0 to 100, less what people have come to expect by then. */
-    fun target(era: Era, scores: IntArray): Int {
+    /** The approval the [scores] come to in [era], each 0 to 100, less what people have come to expect by then and what a [hoard] costs. */
+    fun target(era: Era, scores: IntArray, hoard: Int): Int {
         val w = weights(era)
         var sum = 0
         for (k in scores.indices) sum += w[k] * scores[k]
-        return max(0, sum / 100 - era.ordinal * EXPECT)
+        return max(0, sum / 100 - era.ordinal * EXPECT - hoard)
     }
 
     /** What people come to expect more of each era, in points of approval. */
     private const val EXPECT = 2
 
-    /** The concern doing most harm: the biggest weight times what's missing from its score. */
-    fun worst(era: Era, scores: IntArray): Concern {
+    /** The concern doing most harm: the biggest weight times what's missing from its score, with a [hoard]'s cost put down to taxes. */
+    fun worst(era: Era, scores: IntArray, hoard: Int): Concern {
         val w = weights(era)
-        return Concern.entries.maxBy { w[it.ordinal] * (100 - scores[it.ordinal]) }
+        return Concern.entries.maxBy { w[it.ordinal] * (100 - scores[it.ordinal]) + if (it == Concern.TAXES) hoard * 100 else 0 }
+    }
+
+    /**
+     * What a hoard costs in points of approval, 0 to [Balance.HOARD_COST]:
+     * [funds] past a fair reserve for a month's [upkeep], less the lower the
+     * three rates are, homes counting double.
+     */
+    fun hoard(funds: Long, upkeep: Long, homes: Int, shops: Int, industry: Int): Int {
+        val free = max(Balance.HOARD_FLOOR, upkeep * Balance.HOARD_FREE)
+        val range = free * (Balance.HOARD_FULL - 1)
+        val over = (funds - free).coerceIn(0, range)
+        val low = Balance.HOARD_LOW_TAX * 4
+        val full = Balance.DEFAULT_TAX * 4 - low
+        val taxed = (homes * 2 + shops + industry - low).coerceIn(0, full)
+        return (over * Balance.HOARD_COST * taxed / (range * full)).toInt()
     }
 
     /** Taxes, from the three rates, homes counting double: 4% is welcome, 7% grudged, 12% hated. */

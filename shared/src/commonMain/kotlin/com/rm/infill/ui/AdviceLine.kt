@@ -40,6 +40,7 @@ import com.rm.infill.res.advice_leisure
 import com.rm.infill.res.*
 import com.rm.infill.sim.Advice
 import com.rm.infill.sim.AdviceKind
+import com.rm.infill.sim.Balance
 import com.rm.infill.sim.Zone
 import com.rm.infill.ui.theme.Infill
 import kotlinx.coroutines.delay
@@ -124,6 +125,8 @@ internal fun adviceText(a: Advice): String {
         AdviceKind.GARBAGE_FAR -> stringResource(Res.string.advice_garbage_far)
         AdviceKind.FLOODING -> stringResource(Res.string.advice_flooding)
         AdviceKind.ROUGH_SLEEPERS -> stringResource(Res.string.advice_rough_sleepers)
+        AdviceKind.HOARD -> stringResource(Res.string.advice_hoard)
+        AdviceKind.ELECTION -> stringResource(Res.string.event_election_near, a.count, Balance.ELECTION_WIN, a.concern?.let { stringResource(concernName(it)).lowercase() } ?: "")
         AdviceKind.UNHAPPY -> stringResource(Res.string.advice_unhappy, a.concern?.let { stringResource(concernName(it)).lowercase() } ?: "")
     }
 }
@@ -139,7 +142,7 @@ private fun zoneNoun(zone: Byte): StringResource? = when (zone) {
 }
 
 internal fun adviceGlyph(kind: AdviceKind): Glyph = when (kind) {
-    AdviceKind.DEBT, AdviceKind.OVERSEEN -> Glyph.Coins
+    AdviceKind.DEBT, AdviceKind.OVERSEEN, AdviceKind.HOARD -> Glyph.Coins
     AdviceKind.POWER_SHORT, AdviceKind.NO_POWER -> Glyph.Bolt
     AdviceKind.WATER_SHORT, AdviceKind.NO_WATER, AdviceKind.NO_PRESSURE, AdviceKind.NO_SEWER -> Glyph.Drop
     AdviceKind.ZONE_MORE -> Glyph.Zone
@@ -152,6 +155,7 @@ internal fun adviceGlyph(kind: AdviceKind): Glyph = when (kind) {
     AdviceKind.LEISURE -> Glyph.Tree
     AdviceKind.GARBAGE, AdviceKind.GARBAGE_FAR -> Glyph.Bin
     AdviceKind.FLOODING -> Glyph.Rain
+    AdviceKind.ELECTION -> Glyph.Check
     AdviceKind.UNHAPPY, AdviceKind.FEW_WORKERS -> Glyph.Person
     AdviceKind.ROUGH_SLEEPERS -> Glyph.Building
 }

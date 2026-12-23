@@ -2316,6 +2316,9 @@ class City(
      */
     var between: () -> Unit = {}
 
+    /** Partway through a day, as it is whenever [between] is called from [tick]. Saved then, the rest of the day would be lost. */
+    val midDay: Boolean get() = ticking
+
     private fun newMonth() {
         // Undo is for slips of the finger, so it's cleared each month.
         undoable.clear()
@@ -3583,8 +3586,8 @@ class City(
     /** Whether [o] is passed, whatever else is: for the window's switches. */
     fun passed(o: Ordinance): Boolean = ordinances[o.ordinal]
 
-    /** Whether the town can pass [o] now: its years have come, and the town's in their era. */
-    fun allows(o: Ordinance): Boolean = everything || o.inYear(year) && era >= Era.of(o.from)
+    /** Whether the town can pass [o] now: its years have come, the town's in their era, and a new council isn't holding it out. */
+    fun allows(o: Ordinance): Boolean = o != heldOrdinance() && (everything || o.inYear(year) && era >= Era.of(o.from))
 
     /** Passes [o], if the town can, or repeals it. */
     fun setOrdinance(o: Ordinance, on: Boolean) {
@@ -6046,7 +6049,7 @@ class City(
         val n = maxOf(1, tiles)
         if (homes == 0) return DistrictFigures(people, jobs, (value / n).toInt(), (crime / n).toInt(), (pollution / n).toInt(), tiles)
         for (k in concern.indices) concern[k] /= homes
-        return DistrictFigures(people, jobs, (value / n).toInt(), (crime / n).toInt(), (pollution / n).toInt(), tiles, Opinion.target(era, concern), Opinion.worst(era, concern))
+        return DistrictFigures(people, jobs, (value / n).toInt(), (crime / n).toInt(), (pollution / n).toInt(), tiles, Opinion.target(era, concern, hoard()), Opinion.worst(era, concern, hoard()))
     }
 
     /** The planned transit lines, in the order they were made. */
@@ -8921,7 +8924,9 @@ class City(
             out += Advice(AdviceKind.FLOODING, x = i?.let { it % map.width } ?: -1, y = i?.let { it / map.width } ?: -1)
         }
         if (s.roughSleepers >= max(Balance.ROUGH_ADVICE, s.population / 500)) out += Advice(AdviceKind.ROUGH_SLEEPERS)
-        if (s.population > 0 && approval < Balance.PROTEST_BELOW) out += Advice(AdviceKind.UNHAPPY, concern = Opinion.worst(era, concerns))
+        if (electionNear() && vote() < Balance.ELECTION_WIN) out += Advice(AdviceKind.ELECTION, concern = worstConcern(), count = vote())
+        if (s.population > 0 && approval < Balance.PROTEST_BELOW) out += Advice(AdviceKind.UNHAPPY, concern = worstConcern())
+        if (s.population > 0 && hoard() >= Balance.HOARD_TOLD) out += Advice(AdviceKind.HOARD)
         advice = out
     }
 
@@ -9053,6 +9058,7 @@ class City(
      * Taxes come in by the resident and the job, worth more on more valuable
      * land. Upkeep goes out on roads, track, pipes, lines, the power stations,
      * the waterworks and the services, each service's scaled by its funding.
+     * Staff cost more by [Balance.wages], and the rest by [Balance.keep], but for fuel.
      * Without [pay] the figures are only worked out: no money moves, and the
      * flood, repair and disaster bills and the bonds are left as they are.
      */
@@ -9066,6 +9072,7 @@ class City(
         var fire = 0.0
         var parks = 0.0
         var plants = 0.0
+        var fuel = 0.0
         var stations = 0
         var yards = 0
         var terminals = 0
@@ -9150,8 +9157,10 @@ class City(
                 b.type == BuildingType.PARK -> parks += 1.0
                 // Green space, sport and culture, all under the parks funding.
                 (b.type.green || b.type.leisure) && Specs.of(b.type)!!.fund == Fund.PARKS -> parks += Specs.of(b.type)!!.upkeep / Balance.PARK_UPKEEP
-                Generation.station(b.type) || b.type == BuildingType.SUBSTATION ->
-                    plants += Generation.upkeep(b.type) + fuelCost(b) + if (b.scrubbed) Balance.SCRUBBER_UPKEEP else 0.0
+                Generation.station(b.type) || b.type == BuildingType.SUBSTATION -> {
+                    fuel += fuelCost(b)
+                    plants += Generation.upkeep(b.type) + if (b.scrubbed) Balance.SCRUBBER_UPKEEP else 0.0
+                }
                 b.type.station -> stations++
                 b.type.terminal -> terminals++
                 b.type.yard -> yards++
@@ -9191,11 +9200,12 @@ class City(
             if (map.bank[i].toInt() != 0) pipes++
             waterworks += pipes * Balance.PIPE_UPKEEP
         }
-        s.waterUpkeep = waterworks.roundToLong()
-        s.phoneUpkeep = (phoneUpkeep + phoneLines).roundToLong()
-        s.roadUpkeep = (roads + lines * Balance.LINE_UPKEEP + highLines * Balance.HIGH_LINE_UPKEEP + cables + junctions).roundToLong()
-        s.railUpkeep = (track + stations * Balance.STATION_UPKEEP + yards * Balance.YARD_UPKEEP + terminals * Balance.TERMINAL_UPKEEP).roundToLong()
-        s.powerUpkeep = plants.roundToLong()
+        val keep = Balance.keep(year) / 100.0
+        s.waterUpkeep = (waterworks * keep).roundToLong()
+        s.phoneUpkeep = ((phoneUpkeep + phoneLines) * keep).roundToLong()
+        s.roadUpkeep = ((roads + lines * Balance.LINE_UPKEEP + highLines * Balance.HIGH_LINE_UPKEEP + cables + junctions) * keep).roundToLong()
+        s.railUpkeep = ((track + stations * Balance.STATION_UPKEEP + yards * Balance.YARD_UPKEEP + terminals * Balance.TERMINAL_UPKEEP) * keep).roundToLong()
+        s.powerUpkeep = (plants * keep + fuel).roundToLong()
         // The town's staff are paid more as wages rise through the century.
         val wages = Balance.wages(year) / 100.0
         s.policeUpkeep = ((police * Balance.POLICE_UPKEEP + policeExtra) * policeFunding / 100 * wages).roundToLong()
@@ -9211,8 +9221,8 @@ class City(
             s.visitorsBy[Tourism.AIR] * Balance.LANDING_FEE + s.airLoads * Balance.AIR_CARGO_FEE).roundToLong()
         s.tolls = traffic.lastTolls
         s.tollIncome = s.tolls.toLong() * tollRate / 100
-        s.portUpkeep = (ports.sumOf { Balance.PORT_UPKEEP[it.type.portTier] } +
-            buildings.values.filter { it.type.airport }.sumOf { Balance.AIR_UPKEEP[it.type.airTier] }).roundToLong()
+        s.portUpkeep = ((ports.sumOf { Balance.PORT_UPKEEP[it.type.portTier] } +
+            buildings.values.filter { it.type.airport }.sumOf { Balance.AIR_UPKEEP[it.type.airTier] }) * keep).roundToLong()
         // Power, water and dump room sold to the neighbours, and bought from them.
         s.neighbourIncome = (s.powerOut / 1000.0 * Balance.POWER_PRICE + s.waterOut / 100.0 * Balance.WATER_PRICE + s.garbageIn * Balance.DUMP_FEE).roundToLong()
         s.neighbourCost = (s.powerIn / 1000.0 * Balance.POWER_PRICE + s.waterIn / 100.0 * Balance.WATER_PRICE + s.garbageOut * Balance.DUMP_FEE).roundToLong()
@@ -9243,6 +9253,7 @@ class City(
             BuildingType.COMPOST_YARD -> Balance.COMPOST_UPKEEP
             else -> 0.0
         } * Lineage.kindOf(b.type).upkeep / 100
+        garbage *= keep
         // What the newer recycling sells of what it sorts, against its upkeep.
         for ((id, kg) in recycledAt) if (buildings[id]?.type?.let { it.root == BuildingType.RECYCLING && it != BuildingType.RECYCLING } == true) {
             garbage -= kg / 1000.0 * Balance.MATERIALS_PRICE
@@ -9252,8 +9263,8 @@ class City(
         for (b in buildings.values) {
             if (b.underway > 0) continue
             val i = map.index(b.x, b.y)
-            if (greenRoof(i)) garbage += Balance.GREEN_ROOF_UPKEEP * b.type.width * b.type.height
-            else if (coolRoof(i)) garbage += Balance.COOL_ROOF_UPKEEP * b.type.width * b.type.height
+            if (greenRoof(i)) garbage += keep * Balance.GREEN_ROOF_UPKEEP * b.type.width * b.type.height
+            else if (coolRoof(i)) garbage += keep * Balance.COOL_ROOF_UPKEEP * b.type.width * b.type.height
         }
         s.environmentUpkeep = garbage.roundToLong()
         var transitWorks = 0.0
@@ -9274,8 +9285,8 @@ class City(
             lanes += map.lane[i]
             cycleLanes += map.cycleLane[i]
         }
-        s.transitUpkeep = (tramTiles * Balance.TRAM_TRACK_UPKEEP + wires * Balance.WIRE_UPKEEP + tunnels * Balance.TUNNEL_UPKEEP + stops * Balance.STOP_UPKEEP +
-            transitWorks + vehicles + lanes * Balance.LANE_UPKEEP + cycleLanes * Balance.CYCLE_LANE_UPKEEP).roundToLong()
+        s.transitUpkeep = ((tramTiles * Balance.TRAM_TRACK_UPKEEP + wires * Balance.WIRE_UPKEEP + tunnels * Balance.TUNNEL_UPKEEP + stops * Balance.STOP_UPKEEP +
+            transitWorks + vehicles + lanes * Balance.LANE_UPKEEP + cycleLanes * Balance.CYCLE_LANE_UPKEEP) * keep).roundToLong()
         if (pay) {
             // Help comes in after a big flood: the town pays at most a month's income for it.
             s.floodCost = min(floodBill, max(Balance.FLOOD_BILL_LEAST, s.income * Balance.FLOOD_BILL_MOST / 100))
@@ -9340,17 +9351,43 @@ class City(
         private set
     private var mandate = false
 
-    /** Whether the town holds elections, and the month a lost one's cap on taxes lifts. */
+    /** Whether the town holds elections. One turned off leaves a lost election's limits till they run out. */
     var elections = false
+
+    /** The month a lost election's limits lift, and the most tax till then. */
     var taxCapUntil = 0
         private set
+    private var taxCap = MAX_TAX
+
+    /** What the last lost election repealed, if anything. */
+    private var repealed: Ordinance? = null
+
+    /** The ordinance a lost election repealed, while its limits keep it from being passed again. */
+    fun heldOrdinance(): Ordinance? = repealed.takeIf { monthNow < taxCapUntil }
+
+    /** The month of the last election the town was told was coming. */
+    private var electionTold = 0
 
     /** The highest a tax can be set: capped for a term after a lost election. */
-    fun maxTax(): Int = if (monthNow < taxCapUntil) Balance.CAPPED_TAX else MAX_TAX
+    fun maxTax(): Int = if (monthNow < taxCapUntil) taxCap else MAX_TAX
 
-    /** The year of the next election, if the town holds them. */
-    fun nextElection(): Int = year + (Balance.ELECTION_YEARS - year % Balance.ELECTION_YEARS) % Balance.ELECTION_YEARS +
-        if (year % Balance.ELECTION_YEARS == 0 && month > ELECTION_MONTH) Balance.ELECTION_YEARS else 0
+    /** Whether a lost election keeps the town from selling bonds. */
+    fun bondsHeld(): Boolean = monthNow < taxCapUntil && taxCap <= Balance.CAPPED_TAX
+
+    /** The year of the next election, if the town holds them. This year's is over once November's come. */
+    fun nextElection(): Int {
+        val from = max(if (month >= ELECTION_MONTH) year + 1 else year, START_YEAR + Balance.ELECTION_AGE)
+        return (from + Balance.ELECTION_YEARS - 1) / Balance.ELECTION_YEARS * Balance.ELECTION_YEARS
+    }
+
+    /** What the council would get at an election now: approval, and more for each grant it brought in. */
+    fun vote(): Int = min(100, approval + grantsThisTerm * Balance.GRANT_VOTE)
+
+    /** Whether the next election is within a year, and the town has the people to hold it. */
+    private fun electionNear(): Boolean =
+        elections && stats.population >= Balance.ELECTION_PEOPLE && monthOf(nextElection()) - monthNow <= 12
+
+    private fun monthOf(electionYear: Int) = Ageing.monthOf(electionYear, ELECTION_MONTH)
 
     /**
      * The month's turn for opinion: each concern scored, approval a step
@@ -9360,7 +9397,7 @@ class City(
         scoreConcerns()
         // Each landmark standing is something to be proud of.
         val proud = buildings.values.count { it.type.landmark && it.underway == 0 } * Balance.LANDMARK_APPROVAL
-        val target = min(100, Opinion.target(era, concerns) + proud)
+        val target = min(100, Opinion.target(era, concerns, hoard()) + proud)
         val gap = target - approval
         if (gap != 0) approval += if (abs(gap) < Balance.APPROVAL_STEP) gap.coerceIn(-1, 1) else gap / Balance.APPROVAL_STEP
         approval = approval.coerceIn(0, 100)
@@ -9368,20 +9405,31 @@ class City(
         val dice = Rng(seed * 7919 + monthNow)
         petitionsMonth(dice)
         grantMonth(dice)
-        if (elections && month == ELECTION_MONTH && year % Balance.ELECTION_YEARS == 0 && stats.population > 0) {
-            // The grants the council brought in count for it.
-            val vote = approval + grantsThisTerm * Balance.GRANT_VOTE
+        if (elections && month == ELECTION_MONTH && year % Balance.ELECTION_YEARS == 0 &&
+            year >= START_YEAR + Balance.ELECTION_AGE && stats.population >= Balance.ELECTION_PEOPLE
+        ) {
+            val vote = vote()
             grantsThisTerm = 0
             if (vote >= Balance.ELECTION_WIN) {
                 events += CityEvent(EventKind.ElectionWon, -1, -1, null, count = vote)
                 mandate = true
             } else {
+                // Lost the last one too if its limits run out just now.
+                taxCap = if (taxCapUntil == monthNow) Balance.CAPPED_TAX_AGAIN else Balance.CAPPED_TAX
                 taxCapUntil = monthNow + Balance.ELECTION_YEARS * 12
-                events += CityEvent(EventKind.ElectionLost, -1, -1, null, count = vote)
-                // The new council lets the grant on offer go.
+                // The new council lets the grant on offer go, and the ordinance that costs most.
                 grant?.let { events += CityEvent(EventKind.GrantLapsed, -1, -1, null, count = it.kind.ordinal) }
                 grant = null
+                val dearest = Ordinance.entries.filter { has(it) && it.perThousand > 0 }.maxByOrNull { it.cost(stats.population) }
+                if (dearest != null) setOrdinance(dearest, false)
+                repealed = dearest
+                // Told last, so it's the news on screen.
+                events += CityEvent(EventKind.ElectionLost, -1, -1, null, count = vote, election = ElectionNews(cap = taxCap, repealed = dearest))
             }
+        }
+        if (electionNear() && electionTold != monthOf(nextElection())) {
+            electionTold = monthOf(nextElection())
+            events += CityEvent(EventKind.ElectionNear, -1, -1, null, count = vote(), election = ElectionNews(concern = worstConcern()))
         }
         val most = maxTax()
         residentialTax = min(residentialTax, most)
@@ -9414,6 +9462,16 @@ class City(
         c[Concern.HOUSING.ordinal] = Opinion.housing(if (s.population == 0) 0 else (max(0, s.homeSeekers - s.emptyRoom) * 100 + s.roughSleepers * 1000) / s.population)
     }
 
+    /** What the town's hoard costs it in approval now, in points. A month's clean-up and repairs aren't counted in its upkeep. */
+    fun hoard(): Int {
+        if (sandbox) return 0
+        val s = stats
+        return Opinion.hoard(funds, s.upkeep - s.floodCost - s.repairCost - s.disasterCost, residentialTax, commercialTax, industrialTax)
+    }
+
+    /** What people mind most about how the town's run. */
+    fun worstConcern(): Concern = Opinion.worst(era, concerns, hoard())
+
     /** Each concern's score for the people on tile [i]: the town's, with what's around them in place of the town's average. */
     fun concernsAt(i: Int): IntArray {
         val c = concerns.copyOf()
@@ -9430,7 +9488,7 @@ class City(
     fun moodAt(i: Int): Int {
         val b = buildings[map.building[i]] ?: return -1
         if (b.people == null) return -1
-        return Opinion.target(era, concernsAt(i))
+        return Opinion.target(era, concernsAt(i), hoard())
     }
 
     /** Whether clearing [changes] would bring people out: from the Renewal era on, heritage or enough homes at once. */
@@ -9619,9 +9677,9 @@ class City(
     /** What a bond of [years] of income would raise now, rounded to a thousand. */
     fun bondSize(years: Int): Long = maxOf(1000L, stats.income * 12 * years / 1000 * 1000)
 
-    /** Whether the town can sell a bond: no overseer in, a rating above the bottom, and room for the payment in a quarter of its income. */
+    /** Whether the town can sell a bond: no overseer in, no lost election holding it back, a rating above the bottom, and room for the payment in a quarter of its income. */
     fun canSellBond(years: Int): Boolean {
-        if (sandbox || overseen || rating >= Bonds.RATINGS.size - 1 || stats.income <= 0) return false
+        if (sandbox || overseen || bondsHeld() || rating >= Bonds.RATINGS.size - 1 || stats.income <= 0) return false
         val more = Bonds.payment(bondSize(years), Bonds.rate(year, rating), Bonds.TERM_YEARS * 12)
         return (bonds.sumOf { it.payment } + more) * 100 <= stats.income * Balance.BOND_MOST
     }
@@ -9916,6 +9974,9 @@ class City(
             val e = t.event
             w.int(t.year); w.int(t.month); w.string(e.kind.name); w.int(e.x); w.int(e.y)
             w.string(e.type?.name ?: ""); w.int(e.era?.ordinal ?: -1); w.int(e.count)
+            // Since version 57: what an election's news says.
+            w.bool(e.election != null)
+            e.election?.let { w.int(it.cap); w.string(it.repealed?.name ?: ""); w.int(it.concern?.ordinal ?: -1) }
         }
         val had = BuildingType.entries.filter { firsts[it.ordinal] }
         w.count(had.size)
@@ -9992,6 +10053,8 @@ class City(
         // Since version 56: the airports' tier and noise as of the month's turn.
         w.int(airTier)
         w.layer(map.noise)
+        // Since version 57: the most tax under a lost election, the last election told of, and what the lost one repealed.
+        w.int(taxCap); w.int(electionTold); w.string(repealed?.name ?: "")
     }
 
     companion object {
@@ -10336,7 +10399,12 @@ class City(
                         val type = r.string().let { n -> BuildingType.entries.firstOrNull { it.name == n } }
                         val era = r.int().let { if (it < 0) null else Era.entries.getOrNull(it) }
                         val count = r.int()
-                        if (kind != null) c.chronicle += Story(year, month, CityEvent(kind, x, y, type, era, count))
+                        val election = if (version >= 57 && r.bool()) {
+                            val cap = r.int()
+                            val law = r.string()
+                            ElectionNews(cap, Ordinance.entries.firstOrNull { it.name == law }, Concern.entries.getOrNull(r.int()))
+                        } else null
+                        if (kind != null) c.chronicle += Story(year, month, CityEvent(kind, x, y, type, era, count, election))
                     }
                     repeat(r.count()) { r.string().let { n -> BuildingType.entries.firstOrNull { it.name == n }?.let { c.firsts[it.ordinal] = true } } }
                     c.milestone = r.int()
@@ -10354,6 +10422,7 @@ class City(
                         val kind = r.int()
                         if (kind >= 0) c.grant = Grant(GrantKind.entries[kind], r.long(), r.int(), r.int())
                         c.grantsOffered = r.int(); c.elections = r.bool(); c.taxCapUntil = r.int()
+                        if (version < 57) c.taxCap = Balance.CAPPED_TAX_OLD
                         if (version >= 43) { c.grantsThisTerm = r.int(); c.mandate = r.bool() }
                         if (version >= 44) {
                             c.homeless = r.int(); c.stats.roughSleepers = r.int(); c.stats.sheltered = r.int(); c.stats.pricedOut = r.int()
@@ -10403,6 +10472,10 @@ class City(
                                 c.airTier = r.int()
                                 r.layer(c.map.noise)
                             }
+                            if (version >= 57) {
+                                c.taxCap = r.int(); c.electionTold = r.int()
+                                c.repealed = r.string().let { n -> Ordinance.entries.firstOrNull { it.name == n } }
+                            }
                         }
                     }
                 } else {
@@ -10413,7 +10486,7 @@ class City(
                 if (version < 42) {
                     // An older town: it thinks what its figures say.
                     c.scoreConcerns()
-                    c.approval = Opinion.target(c.era, c.concerns)
+                    c.approval = Opinion.target(c.era, c.concerns, c.hoard())
                 }
                 // The lines' load goes in first: the losses on overloaded lines go by it.
                 savedLoad?.copyInto(c.grid.load)
@@ -10772,7 +10845,7 @@ class TrainRoute(val tiles: IntArray, val passengers: Boolean, val load: Int, va
 /** The disasters the player can start on purpose. */
 enum class DisasterKind { FIRE, FLOOD, GALE, STORM_SURGE, EARTHQUAKE, EPIDEMIC, ACCIDENT }
 
-enum class EventKind { FirstBuilt, Milestone, OverseerIn, OverseerOut, RatingDown, RatingUp, OrdinanceEnded, OrdinanceAvailable, ForcedOut, JobsLost, FireStarted, FireSaved, FireDamaged, BuildingLost, Flooding, RiverFlood, Sickness, EraArrived, Smog, DumpFull, Gale, Blizzard, HeatWave, IndustrialAccident, NuclearAccident, Earthquake, Epidemic, EpidemicOver, MainBurst, SewerCollapsed, TrackBroken, BrokeDown, TramTrackBroken, WireDown, TunnelShut, TunnelFlooded, BridgeShut, MedicalAdvance, Drought, StormSurge, WorkedOut, ChallengeWon, ChallengeLost, LandmarkEarned, Protest, Petition, PetitionMet, PetitionLapsed, GrantOffered, GrantPaid, GrantLapsed, ElectionWon, ElectionLost, WorkingFromHome, Converted, SeaRising, LegacyMet }
+enum class EventKind { FirstBuilt, Milestone, OverseerIn, OverseerOut, RatingDown, RatingUp, OrdinanceEnded, OrdinanceAvailable, ForcedOut, JobsLost, FireStarted, FireSaved, FireDamaged, BuildingLost, Flooding, RiverFlood, Sickness, EraArrived, Smog, DumpFull, Gale, Blizzard, HeatWave, IndustrialAccident, NuclearAccident, Earthquake, Epidemic, EpidemicOver, MainBurst, SewerCollapsed, TrackBroken, BrokeDown, TramTrackBroken, WireDown, TunnelShut, TunnelFlooded, BridgeShut, MedicalAdvance, Drought, StormSurge, WorkedOut, ChallengeWon, ChallengeLost, LandmarkEarned, Protest, Petition, PetitionMet, PetitionLapsed, GrantOffered, GrantPaid, GrantLapsed, ElectionNear, ElectionWon, ElectionLost, WorkingFromHome, Converted, SeaRising, LegacyMet }
 
 /** Something that happened, kept in the town's chronicle: [event] in [year] and [month] (0 is January). */
 class Story(val year: Int, val month: Int, val event: CityEvent)
@@ -10820,7 +10893,10 @@ class Snapshot(val era: Era, val year: Int, val tiles: ByteArray) {
 }
 
 /** Something that happened at [x], [y], to a building of [type] if it's about one, and how many it touched if that's told. */
-class CityEvent(val kind: EventKind, val x: Int, val y: Int, val type: BuildingType?, val era: Era? = null, val count: Int = 0)
+class CityEvent(val kind: EventKind, val x: Int, val y: Int, val type: BuildingType?, val era: Era? = null, val count: Int = 0, val election: ElectionNews? = null)
+
+/** The rest of an election's news: the new council's [cap] on taxes and what it [repealed], or the [concern] people mind most before one. */
+class ElectionNews(val cap: Int = 0, val repealed: Ordinance? = null, val concern: Concern? = null)
 
 /** What the graphs can show. */
 enum class Series { Population, Jobs, Funds, Income, Upkeep, Crime, Pollution, LandValue, Carbon, Leisure, Health, Unemployment, Births, Deaths, Smog, Approval }

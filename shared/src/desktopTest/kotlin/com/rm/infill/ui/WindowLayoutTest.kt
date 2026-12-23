@@ -51,6 +51,15 @@ class WindowLayoutTest {
         assertEquals(1, windowColumns(380.dp))
     }
 
+    @Test
+    fun newTownsHoldElectionsUnlessSandboxOrSwitched() {
+        assertTrue(electionsDefault(picked = null, sandbox = false))
+        assertFalse(electionsDefault(picked = null, sandbox = true))
+        // Switched by hand, it stays as it was put.
+        assertTrue(electionsDefault(picked = true, sandbox = true))
+        assertFalse(electionsDefault(picked = false, sandbox = false))
+    }
+
     private fun split(columns: Int, vararg heights: Int) = splitColumns(heights.toList(), columns, gap = 10).toList()
 
     @Test

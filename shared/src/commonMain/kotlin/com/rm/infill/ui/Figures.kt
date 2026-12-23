@@ -38,6 +38,7 @@ import com.rm.infill.res.upkeep_roads
 import com.rm.infill.res.upkeep_schools
 import com.rm.infill.res.upkeep_transit
 import com.rm.infill.res.upkeep_water
+import com.rm.infill.sim.Balance
 import com.rm.infill.sim.Bonds
 import com.rm.infill.sim.City
 import com.rm.infill.sim.EventKind
@@ -108,12 +109,23 @@ internal fun <T : Any> figures(game: GameState, vararg keys: Any?, read: (City) 
 /** A bond as the budget lists it: what it raised, when, what it costs a month and the year it's paid off. */
 internal class BondLine(val raised: Long, val year: Int, val payment: Long, val paidOff: Int)
 
+/** The ordinance a lost election holds out, if there is one, and the month it can be passed again. */
+internal class HeldLaw(city: City) {
+    val law = city.heldOrdinance()
+    val until = city.taxCapUntil
+}
+
 internal class BudgetFigures(city: City, s: Stats) {
     constructor(city: City) : this(city, city.stats)
 
     val residentialTax = city.residentialTax
     val commercialTax = city.commercialTax
     val industrialTax = city.industrialTax
+
+    /** The most tax now, and the month a lost election's limits lift, if there are any; and whether bonds are held too. */
+    val maxTax = city.maxTax()
+    val taxCapUntil = city.taxCapUntil.takeIf { it > city.monthNow }
+    val bondsHeld = city.bondsHeld()
     val sandbox = city.sandbox
     val overseen = city.overseen
     val rating = city.rating
@@ -271,11 +283,19 @@ internal class OpinionFigures(city: City) {
     val approval = city.approval
     val era = city.era
     val scores = city.concerns.copyOf()
+
+    /** The points of approval the town's hoard costs it, or null when it's too few to tell of. */
+    val hoard = city.hoard().takeIf { it >= Balance.HOARD_TOLD }
     val petitions = city.petitions.toList()
     val grant = city.grant
     val grantSoFar = grant?.let { city.grantFigure(it.kind) } ?: 0
     val elections = city.elections
     val nextElection = city.nextElection()
+
+    /** Whether the town has the people to hold one, and the vote if it were held now. */
+    val enoughPeople = city.stats.population >= Balance.ELECTION_PEOPLE
+    val vote = city.vote()
+    val bondsHeld = city.bondsHeld()
     val grantsThisTerm = city.grantsThisTerm
     val maxTax = city.maxTax()
 

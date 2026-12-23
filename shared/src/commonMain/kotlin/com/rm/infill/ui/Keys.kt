@@ -85,6 +85,8 @@ enum class KeyAction(val held: Boolean = false, val dev: Boolean = false) {
     Speed3,
     Speed4,
     Speed5,
+    Speed6,
+    SkipAhead,
     Pause,
     Back,
     Undo,
@@ -115,6 +117,7 @@ val DefaultChords: Map<KeyChord, KeyAction> = mapOf(
     KeyChord(Key.Three, shift = true) to KeyAction.Speed3,
     KeyChord(Key.Four, shift = true) to KeyAction.Speed4,
     KeyChord(Key.Five, shift = true) to KeyAction.Speed5,
+    KeyChord(Key.Six, shift = true) to KeyAction.Speed6,
 )
 
 /** The keys out of the box. Settings will be able to change these. */
@@ -162,6 +165,7 @@ val DefaultKeys: Map<Key, KeyAction> = mapOf(
     Key.N to KeyAction.Demand,
     Key.V to KeyAction.NextOverlay,
     Key.Spacebar to KeyAction.Pause,
+    Key.J to KeyAction.SkipAhead,
     Key.Escape to KeyAction.Back,
     Key.F5 to KeyAction.DevSeasonBack,
     Key.F6 to KeyAction.DevSeasonNext,
@@ -188,14 +192,20 @@ class KeyInput(
     private val down = mutableMapOf<Any, KeyAction>()
     val held = mutableSetOf<KeyAction>()
 
+    /** Keys that are down and do nothing till they're let go. */
+    private val swallowed = mutableSetOf<Key>()
+
     /** Goes up by one whenever [held] changes, so the UI can follow it. */
     var heldVersion by mutableIntStateOf(0)
         private set
 
+    /** Keeps [event]'s key from doing anything till it's let go. False if it was down already. */
+    fun swallow(event: KeyEvent): Boolean = event.type == KeyEventType.KeyDown && event.key !in down && swallowed.add(event.key)
+
     fun onKey(event: KeyEvent, onPress: (KeyAction) -> Unit): Boolean {
         when (event.type) {
             KeyEventType.KeyDown -> {
-                if (event.key in down) return true
+                if (event.key in down || event.key in swallowed) return true
                 val ctrl = event.isCtrlPressed || event.isMetaPressed
                 val action = chords[KeyChord(event.key, ctrl, event.isShiftPressed)]
                     ?: (if (ctrl || event.isShiftPressed) null else bindings[event.key])
@@ -205,6 +215,7 @@ class KeyInput(
                 onPress(action)
             }
             KeyEventType.KeyUp -> {
+                if (swallowed.remove(event.key)) return true
                 val action = down.remove(event.key) ?: return false
                 if (held.remove(action)) heldVersion++
             }
@@ -230,6 +241,7 @@ class KeyInput(
     /** When the window loses focus the key-up never comes, so forget everything. */
     fun releaseAll() {
         down.clear()
+        swallowed.clear()
         if (held.isNotEmpty()) {
             held.clear()
             heldVersion++

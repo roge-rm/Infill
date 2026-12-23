@@ -59,14 +59,26 @@ import com.rm.infill.res.event_grant_paid
 import com.rm.infill.res.event_grant_lapsed
 import com.rm.infill.res.event_election_won
 import com.rm.infill.res.event_election_lost
+import com.rm.infill.res.event_election_lost_limits
+import com.rm.infill.res.event_election_lost_repeal
+import com.rm.infill.res.event_election_near
 import com.rm.infill.res.event_working_from_home
 import com.rm.infill.res.event_converted
 import com.rm.infill.res.event_sea_rising
 import com.rm.infill.res.event_legacy_met
+import com.rm.infill.sim.Balance
 import com.rm.infill.sim.CityEvent
+import com.rm.infill.sim.Concern
+import com.rm.infill.res.skip_stopped
+import com.rm.infill.res.skip_year
+import com.rm.infill.sim.Advice
+import com.rm.infill.sim.AdviceKind
+import com.rm.infill.sim.SkipStop
+import com.rm.infill.ui.adviceText
 import com.rm.infill.sim.Disease
 import com.rm.infill.sim.EventKind
 import com.rm.infill.ui.buildingName
+import com.rm.infill.ui.concernName
 import com.rm.infill.ui.groupThousands
 import com.rm.infill.ui.ordinanceName
 import org.jetbrains.compose.resources.PluralStringResource
@@ -85,6 +97,14 @@ internal data class Message(
     /** Said with a count instead, as the language says that many. */
     val counted: PluralStringResource? = null,
     val count: Int = 0,
+    /** Said with these instead: numbers, names, and a concern as it goes in the middle of a sentence. */
+    val args: List<Any> = emptyList(),
+    /** Said as advice instead. */
+    val advice: Advice? = null,
+    /** Why skipping ahead stopped, so it's said as that. */
+    val stopped: Boolean = false,
+    /** Left up for longer, for one that's easily missed. */
+    val long: Boolean = false,
 )
 
 /** What [e] says, as a line of news. */
@@ -151,19 +171,49 @@ internal fun messageOf(e: CityEvent): Message? =
         EventKind.GrantPaid -> Message(Res.string.event_grant_paid, com.rm.infill.ui.grantNoun(com.rm.infill.sim.GrantKind.entries[e.count]))
         EventKind.GrantLapsed -> Message(Res.string.event_grant_lapsed, com.rm.infill.ui.grantNoun(com.rm.infill.sim.GrantKind.entries[e.count]))
         EventKind.ElectionWon -> Message(Res.string.event_election_won)
-        EventKind.ElectionLost -> Message(Res.string.event_election_lost)
+        EventKind.ElectionNear -> Message(Res.string.event_election_near, args = listOf(e.count, Balance.ELECTION_WIN, e.election?.concern ?: Concern.TAXES))
+        EventKind.ElectionLost -> {
+            val law = e.election?.repealed
+            when {
+                // From a save before the vote and what came of it were kept.
+                e.election == null -> Message(Res.string.event_election_lost)
+                law == null -> Message(Res.string.event_election_lost_limits, args = listOf(e.count, e.election!!.cap))
+                else -> Message(Res.string.event_election_lost_repeal, args = listOf(e.count, e.election!!.cap, ordinanceName(law)))
+            }
+        }
         EventKind.WorkingFromHome -> Message(Res.string.event_working_from_home)
         EventKind.Converted -> Message(null, counted = Res.plurals.event_converted, count = e.count, x = e.x, y = e.y)
         EventKind.SeaRising -> Message(null, counted = Res.plurals.event_sea_rising, count = e.count)
         EventKind.LegacyMet -> Message(Res.string.event_legacy_met, com.rm.infill.ui.legacyName(e.count))
     }
 
+/** Why skipping ahead stopped, reaching [year], or null if the player stopped it. */
+internal fun messageOf(stop: SkipStop, year: Int): Message? = when (stop.why) {
+    SkipStop.Why.PLAYER -> null
+    SkipStop.Why.YEAR -> Message(Res.string.skip_year, args = listOf(year), long = true)
+    SkipStop.Why.EVENT -> stop.event?.let(::messageOf)?.copy(stopped = true, long = true)
+    SkipStop.Why.DEBT -> Message(null, advice = Advice(AdviceKind.DEBT), stopped = true, long = true)
+    SkipStop.Why.ADVICE -> stop.advice?.let { Message(null, x = it.x, y = it.y, advice = it, stopped = true, long = true) }
+}
+
 /** [m] as text. */
 @Composable
-internal fun messageText(m: Message): String = when {
+internal fun messageText(m: Message): String = if (m.stopped) stringResource(Res.string.skip_stopped, plainText(m)) else plainText(m)
+
+@Composable
+private fun plainText(m: Message): String = when {
+    m.advice != null -> adviceText(m.advice)
     m.counted != null -> pluralStringResource(m.counted, m.count, groupThousands(m.count.toLong()))
     m.text == null -> ""
+    m.args.isNotEmpty() -> stringResource(m.text, *m.args.map { argText(it) }.toTypedArray())
     m.arg != null -> stringResource(m.text, stringResource(m.arg))
     m.name != null -> stringResource(m.text, m.name)
     else -> stringResource(m.text)
+}
+
+@Composable
+private fun argText(a: Any): Any = when (a) {
+    is Concern -> stringResource(concernName(a)).lowercase()
+    is StringResource -> stringResource(a)
+    else -> a
 }

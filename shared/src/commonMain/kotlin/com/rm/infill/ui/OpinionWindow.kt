@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.rm.infill.GameState
 import com.rm.infill.res.Res
 import com.rm.infill.res.approval
+import com.rm.infill.res.bonds_held
 import com.rm.infill.res.concern_air
 import com.rm.infill.res.concern_clearances
 import com.rm.infill.res.concern_crime
@@ -33,6 +34,8 @@ import com.rm.infill.res.concern_services
 import com.rm.infill.res.concern_taxes
 import com.rm.infill.res.concern_traffic
 import com.rm.infill.res.date
+import com.rm.infill.res.election_people
+import com.rm.infill.res.election_vote
 import com.rm.infill.res.elections
 import com.rm.infill.res.grant
 import com.rm.infill.res.grant_highways
@@ -45,6 +48,7 @@ import com.rm.infill.res.grant_resilience
 import com.rm.infill.res.grant_sewers
 import com.rm.infill.res.grant_transit
 import com.rm.infill.res.grants_this_term
+import com.rm.infill.res.hoard_costs
 import com.rm.infill.res.hold_elections
 import com.rm.infill.res.month_short
 import com.rm.infill.res.next_election
@@ -62,6 +66,7 @@ import com.rm.infill.res.want_sewer
 import com.rm.infill.res.want_transit
 import com.rm.infill.res.want_water
 import com.rm.infill.res.what_people_think
+import com.rm.infill.sim.Balance
 import com.rm.infill.sim.Concern
 import com.rm.infill.sim.GrantKind
 import com.rm.infill.sim.Opinion
@@ -136,8 +141,9 @@ fun OpinionWindow(game: GameState, onGo: (Int, Int) -> Unit, onClose: () -> Unit
                 val weights = Opinion.weights(s.era)
                 StatGrid(Concern.entries.filter { weights[it.ordinal] > 0 }.sortedByDescending { weights[it.ordinal] }.map { k ->
                     val score = s.scores[k.ordinal]
-                    StatItem(concernGlyph(k), stringResource(concernName(k)), stringResource(Res.string.percent, score), score / 100f, toneOf(score, 60, 35))
+                    StatItem(concernGlyph(k), stringResource(concernName(k)), stringResource(Res.string.percent, score), score / 100f, if (k == Concern.TAXES && s.hoard != null) Tone.Bad else toneOf(score, 60, 35))
                 })
+                s.hoard?.let { Text(stringResource(Res.string.hoard_costs, it), color = c.warn, fontSize = 13.sp) }
             }
         }
         Section(stringResource(Res.string.petitions), Glyph.Book) {
@@ -175,11 +181,13 @@ fun OpinionWindow(game: GameState, onGo: (Int, Int) -> Unit, onClose: () -> Unit
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(stringResource(Res.string.hold_elections), color = if (on) c.onAccent else c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (on) Text(stringResource(Res.string.next_election, s.nextElection), color = c.onAccent, fontSize = 12.sp, maxLines = 1)
+                if (on) Text(if (s.enoughPeople) stringResource(Res.string.next_election, s.nextElection) else stringResource(Res.string.election_people, Balance.ELECTION_PEOPLE), color = c.onAccent, fontSize = 12.sp, maxLines = 1)
             }
+            if (on && s.enoughPeople) Text(stringResource(Res.string.election_vote, s.vote, Balance.ELECTION_WIN), color = if (s.vote < Balance.ELECTION_WIN) c.warn else c.textDim, fontSize = 13.sp)
             if (on && s.grantsThisTerm > 0) Text(stringResource(Res.string.grants_this_term, s.grantsThisTerm), color = c.textDim, fontSize = 13.sp)
             s.taxCapUntil?.let {
                 Text(stringResource(Res.string.taxes_capped, s.maxTax, date(it)), color = c.warn, fontSize = 13.sp)
+                if (s.bondsHeld) Text(stringResource(Res.string.bonds_held, date(it)), color = c.warn, fontSize = 13.sp)
             }
         }
     }

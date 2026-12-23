@@ -13,6 +13,8 @@ Les habitants pensent à dix choses : les taxes, les emplois, la criminalité, 
 - **Rénovation urbaine** : les démolitions, les emplois et les taxes.
 - **Infill** et après : le logement, l'air et les choses à faire.
 
+Les habitants n'aiment pas une ville qui les taxe et garde l'argent en banque. La ville peut garder deux ans d'entretien, ou 100 000 $ si c'est plus, sans que personne ne s'en plaigne. Au-delà, l'approbation baisse, jusqu'à 20 points à cinq fois ce montant. Elle baisse moins si les taxes sont sous 7 %, et pas du tout à 4 % ou moins. **Opinion** et la ligne de conseils le disent dès que ça coûte 5 points. Dépensez l'argent ou baissez les taxes et l'approbation remonte. Rien de tout ça dans une ville en bac à sable.
+
 Sous 40, la ligne de conseils dit ce qui mécontente le plus les habitants.
 
 La vue **Humeur** montre à quel point chaque logement est satisfait, du rouge au vert. La fiche d'un quartier dans la fenêtre **Quartiers** montre son humeur et ce qui dérange le plus ses habitants.
@@ -38,4 +40,15 @@ Une subvention vaut six mois de revenus de la ville, et l'objectif doit être at
 
 ## Élections
 
-Activez **Tenir des élections** dans **Opinion** pour une élection aux quatre ans, en novembre. Chaque subvention versée depuis la dernière élection ajoute 5 au vote. À 45 ou plus, le conseil est réélu, et le gouvernement supérieur lui offre tout de suite la prochaine subvention de l'ère. Sous ce seuil, il est battu : les taxes sont plafonnées à 9 % pendant quatre ans, et le nouveau conseil laisse tomber toute subvention offerte. Rien d'autre ne change.
+Une nouvelle ville tient une élection aux quatre ans, en novembre. La première a lieu en 1904 au plus tôt, une fois que la ville a 500 habitants. **Élections** à l'écran de la nouvelle ville les désactive, tout comme **Tenir des élections** dans **Opinion**. Elles sont désactivées au départ dans un bac à sable, et les défis n'en ont pas.
+
+Le vote, c'est l'approbation de la ville, plus 5 pour chaque subvention versée depuis la dernière élection. **Opinion** montre ce qu'il serait maintenant. À 50 ou plus, le conseil est réélu, et le gouvernement supérieur lui offre tout de suite la prochaine subvention de l'ère.
+
+Sous 50, le conseil est défait. Pendant les quatre années suivantes :
+
+- Les taxes sont plafonnées à 7 %, ou à 6 % si la dernière élection a aussi été perdue.
+- La ville ne peut pas émettre d'obligations.
+
+Le nouveau conseil abroge aussi le règlement qui coûte le plus cher par mois, s'il y en a un qui coûte de l'argent, et laisse tomber toute subvention offerte. Vous ne pouvez pas adopter ce règlement de nouveau avant la fin des quatre ans. Désactiver les élections ne met pas fin aux quatre ans plus tôt.
+
+Les nouvelles l'annoncent un an d'avance, avec le vote tel qu'il serait à ce moment et ce qui dérange le plus les habitants. Si vous alliez perdre, la ligne de conseils le dit jusqu'à l'élection.

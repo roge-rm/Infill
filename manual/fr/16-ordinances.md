@@ -3,7 +3,7 @@
 
 **Règlements** dans le budget, ou la touche U, ouvre les règlements de la ville. Chacun est un interrupteur : activé, il est en vigueur dans toute la ville, et désactivé, il est abrogé. Les politiques de quartier visent une partie de la ville, et les règlements, toute la ville.
 
-Chaque règlement coûte quelque chose chaque mois par tranche de mille habitants, affiché à côté selon la taille actuelle de la ville, et certains rapportent de l'argent. Un règlement ne peut être adopté qu'une fois son année venue et la ville dans l'ère de cette année. Les règlements dont l'année n'est pas venue disent quand elle viendra, et ceux qui attendent l'ère de la ville la nomment. Un hôtel de ville réduit ce qu'ils coûtent tous (voir Services). L'histoire met fin à certains, et un règlement qui a fait son temps est abrogé de lui-même, avec un mot dans les nouvelles. Un nouveau règlement que la ville peut adopter est aussi dans les nouvelles.
+Chaque règlement coûte quelque chose chaque mois par tranche de mille habitants, affiché à côté selon la taille actuelle de la ville, et certains rapportent de l'argent. Un règlement ne peut être adopté qu'une fois son année venue et la ville dans l'ère de cette année. Les règlements dont l'année n'est pas venue disent quand elle viendra, et ceux qui attendent l'ère de la ville la nomment. Un règlement abrogé après une élection perdue dit quand il pourra être adopté de nouveau (voir Opinion publique). Un hôtel de ville réduit ce qu'ils coûtent tous (voir Services). L'histoire met fin à certains, et un règlement qui a fait son temps est abrogé de lui-même, avec un mot dans les nouvelles. Un nouveau règlement que la ville peut adopter est aussi dans les nouvelles.
 
 ## Sécurité
 

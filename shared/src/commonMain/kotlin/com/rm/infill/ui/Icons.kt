@@ -59,13 +59,13 @@ fun UndoIcon(redo: Boolean, colour: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** One, two or three chevrons for how fast the game runs. */
+/** A chevron for each step of how fast the game runs. */
 @Composable
 fun SpeedIcon(speed: Int, colour: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val u = size.minDimension / 24f
         val count = speed + 1
-        // Closer together when there are more, so five still fit.
+        // Closer together when there are more, so six still fit.
         val width = minOf(5f, 20f / count) * u
         val start = 12 * u - (count * width) / 2 + 1 * u
         for (k in 0 until count) {
@@ -73,9 +73,15 @@ fun SpeedIcon(speed: Int, colour: Color, modifier: Modifier = Modifier) {
             val p = Path().apply {
                 moveTo(x, 6 * u); lineTo(x + 4 * u, 12 * u); lineTo(x, 18 * u)
             }
-            drawPath(p, colour, style = Stroke(2.2f * u, cap = StrokeCap.Round))
+            drawPath(p, colour, style = Stroke((if (count > 5) 1.8f else 2.2f) * u, cap = StrokeCap.Round))
         }
     }
+}
+
+/** Two arrowheads up against a bar, for skipping ahead. */
+@Composable
+fun SkipIcon(colour: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) { glyph(Glyph.Skip, size.minDimension / 24f, colour) }
 }
 
 /** What the sky is doing, as the top strip shows it. */
@@ -263,7 +269,7 @@ enum class Glyph {
     Arrows, Target, Pylon, Coin, Diamond, Tree, Bus, Manhole, Ladder, Ambulance, Sack, Glass, Hat,
     Person, Briefcase, Wrench, Calendar, Snow, Gavel, Tag, Check, Warn, Building, Cable, Phone, Mast,
     Anchor, Ship, Suitcase, Bridge, Plane, Speaker, Book, Ball, Mask, Bike,
-    Dock, Widen,
+    Dock, Widen, Skip,
 }
 
 /** The drawing for [tool]. */
@@ -332,6 +338,10 @@ fun DrawScope.glyph(g: Glyph, u: Float, c: Color) {
             withTransform({ translate(5f * u, 3f * u); scale(0.62f, 0.62f, Offset(12 * u, 12 * u)) }) { drop(u, c) }
         }
         Glyph.Plus -> { line(12f, 5f, 12f, 19f, 3f * u); line(5f, 12f, 19f, 12f, 3f * u) }
+        Glyph.Skip -> {
+            for (x in listOf(3f, 11f)) drawPath(Path().apply { moveTo(x * u, 6 * u); lineTo((x + 8) * u, 12 * u); lineTo(x * u, 18 * u); close() }, c)
+            drawRect(c, Offset(19 * u, 6 * u), Size(2.6f * u, 12 * u))
+        }
         Glyph.Erase -> {
             drawCircle(c, 7.5f * u, Offset(12 * u, 12 * u), style = Stroke(2.4f * u))
             line(6.7f, 17.3f, 17.3f, 6.7f, 2.4f * u)

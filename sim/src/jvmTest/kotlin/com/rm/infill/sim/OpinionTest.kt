@@ -8,21 +8,32 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OpinionTest {
-    /** Homes north of a main street, shops and works south, a power station wired in, grown for [years]. */
-    private fun town(years: Int = 2, year: Int = 1900): City {
+    /** Homes north of a main street, shops and works south, a power station wired in, grown for [years]. A [big] one has a second street of denser homes, enough people for an election. */
+    private fun town(years: Int = 2, year: Int = 1900, big: Boolean = false): City {
         val c = City(7, 64, 64, TerrainOptions(water = 0, trees = 0, river = false))
         c.everything = true
         City::class.java.getDeclaredField("year").apply { isAccessible = true }.setInt(c, year)
         City::class.java.getDeclaredField("funds").apply { isAccessible = true }.setLong(c, 5_000_000L)
         val m = c.map
         assertTrue(c.apply(Action.BuildRoad(Action.roadPath(m, 0, 30, 60, 30, true))).ok)
-        assertTrue(c.apply(Action.PlaceZone(5, 28, 40, 29, Zone.RESIDENTIAL)).ok)
+        assertTrue(c.apply(Action.PlaceZone(5, 28, 40, 29, Zone.RESIDENTIAL, if (big) Density.HIGH else Density.LOW)).ok)
+        if (big) {
+            assertTrue(c.apply(Action.BuildRoad(Action.roadPath(m, 2, 22, 2, 30, false))).ok)
+            assertTrue(c.apply(Action.BuildRoad(Action.roadPath(m, 2, 22, 48, 22, true))).ok)
+            assertTrue(c.apply(Action.PlaceZone(5, 20, 48, 21, Zone.RESIDENTIAL, Density.HIGH)).ok)
+            assertTrue(c.apply(Action.PlaceZone(5, 23, 48, 24, Zone.RESIDENTIAL, Density.HIGH)).ok)
+        }
         assertTrue(c.apply(Action.PlaceZone(5, 31, 18, 32, Zone.COMMERCIAL)).ok)
         assertTrue(c.apply(Action.PlaceZone(24, 31, 40, 32, Zone.INDUSTRIAL)).ok)
         assertTrue(c.apply(Action.PlaceBuilding(BuildingType.COAL_PLANT, 50, 25)).ok)
         assertTrue(c.apply(Action.BuildPowerLine(Action.roadPath(m, 51, 27, 5, 27, true))).ok)
         assertTrue(c.apply(Action.BuildPowerLine(Action.roadPath(m, 51, 27, 51, 33, true))).ok)
         assertTrue(c.apply(Action.BuildPowerLine(Action.roadPath(m, 50, 33, 5, 33, true))).ok)
+        if (big) {
+            assertTrue(c.apply(Action.BuildPowerLine(Action.roadPath(m, 49, 27, 49, 19, true))).ok)
+            assertTrue(c.apply(Action.BuildPowerLine(Action.roadPath(m, 49, 19, 5, 19, true))).ok)
+            assertTrue(c.apply(Action.BuildPowerLine(Action.roadPath(m, 49, 25, 5, 25, true))).ok)
+        }
         c.run(years)
         return c
     }
@@ -49,7 +60,7 @@ class OpinionTest {
         high.runMonths(11)
         low.runMonths(12)
         assertTrue(high.approval + 5 < low.approval, "${high.approval} at 20% against ${low.approval} at 7%")
-        assertEquals(Concern.TAXES, Opinion.worst(high.era, high.concerns))
+        assertEquals(Concern.TAXES, high.worstConcern())
     }
 
     @Test
@@ -118,7 +129,7 @@ class OpinionTest {
 
     @Test
     fun aLostElectionCapsTaxesForATerm() {
-        val c = town(years = 1, year = 1903)
+        val c = town(years = 1, year = 1903, big = true)
         c.elections = true
         c.residentialTax = 15
         while (c.month != City.ELECTION_MONTH - 1) c.tick()
@@ -126,7 +137,7 @@ class OpinionTest {
         c.approval = 10
         c.runMonths(1)
         assertTrue(c.taxCapUntil > c.monthNow)
-        assertEquals(Balance.CAPPED_TAX, c.maxTax())
+        assertEquals(7, c.maxTax())
         assertFalse(c.residentialTax > Balance.CAPPED_TAX)
     }
 
@@ -134,9 +145,10 @@ class OpinionTest {
 
     /** A town grown to 1904, just before the November election. */
     private fun electionEve(): City {
-        val c = town(years = 1, year = 1903)
+        val c = town(years = 1, year = 1903, big = true)
         c.elections = true
         while (c.month != City.ELECTION_MONTH - 1) c.tick()
+        assertTrue(c.stats.population >= Balance.ELECTION_PEOPLE, "${c.stats.population}")
         return c
     }
 
@@ -171,7 +183,7 @@ class OpinionTest {
 
     @Test
     fun aReturnedCouncilIsOfferedAGrantAtOnce() {
-        val c = town(years = 1, year = 1951)
+        val c = town(years = 1, year = 1951, big = true)
         c.elections = true
         // Past every grant of the Township era, into the highways' years, on the eve of the 1952 vote.
         while (c.month != City.ELECTION_MONTH - 1) c.tick()
@@ -180,6 +192,188 @@ class OpinionTest {
         c.approval = 90
         c.runMonths(2)
         assertEquals(GrantKind.HIGHWAYS, c.grant?.kind)
+    }
+
+    private fun City.reach(year: Int, month: Int) {
+        while (this.year < year || this.month < month) tick()
+    }
+
+    private fun City.told(): List<CityEvent> = ArrayList<CityEvent>().also { all -> takeEvents { all += it } }
+
+    @Test
+    fun theFirstElectionIsFourYearsInAndNeedsPeople() {
+        val young = town(years = 0)
+        young.elections = true
+        assertEquals(1904, young.nextElection())
+        // 1900 is a year they'd be held in, but the town's just begun.
+        young.reach(1900, 11)
+        assertTrue(young.told().none { it.kind == EventKind.ElectionWon || it.kind == EventKind.ElectionLost })
+        // One street of homes has too few people.
+        val small = City(7, 64, 64, TerrainOptions(water = 0, trees = 0, river = false))
+        City::class.java.getDeclaredField("year").apply { isAccessible = true }.setInt(small, 1903)
+        small.elections = true
+        small.reach(1904, 11)
+        assertTrue(small.stats.population < Balance.ELECTION_PEOPLE)
+        assertTrue(small.told().none { it.kind == EventKind.ElectionNear || it.kind == EventKind.ElectionLost })
+        assertEquals(1908, small.nextElection())
+    }
+
+    @Test
+    fun fiftyWinsAndFortyNineLoses() {
+        for ((vote, kind) in listOf(52 to EventKind.ElectionWon, 47 to EventKind.ElectionLost)) {
+            val c = electionEve()
+            // Within the point or two it moves in the month.
+            c.approval = vote
+            c.told()
+            c.runMonths(1)
+            val e = c.told().single { it.kind == EventKind.ElectionWon || it.kind == EventKind.ElectionLost }
+            assertEquals(e.count >= 50, e.kind == EventKind.ElectionWon)
+            assertEquals(kind, e.kind, "a vote of ${e.count}")
+        }
+    }
+
+    @Test
+    fun aLossHoldsBondsAndRepealsTheDearestOrdinance() {
+        val c = electionEve()
+        assertTrue(c.canSellBond(1))
+        for (o in listOf(Ordinance.BUILDING_CODE, Ordinance.PUBLIC_HEALTH_ACT, Ordinance.LIQUOR_LICENCES, Ordinance.SUNDAY_CLOSING)) c.setOrdinance(o, true)
+        c.approval = 10
+        c.told()
+        c.runMonths(1)
+        val e = c.told().single { it.kind == EventKind.ElectionLost }
+        assertEquals(Balance.CAPPED_TAX, e.election?.cap)
+        assertEquals(Ordinance.PUBLIC_HEALTH_ACT, e.election?.repealed)
+        assertFalse(c.passed(Ordinance.PUBLIC_HEALTH_ACT))
+        assertTrue(c.passed(Ordinance.BUILDING_CODE) && c.passed(Ordinance.LIQUOR_LICENCES) && c.passed(Ordinance.SUNDAY_CLOSING))
+        assertFalse(c.canSellBond(1))
+        assertFalse(c.sellBond(1))
+        // Turning elections off doesn't lift it early.
+        c.elections = false
+        assertEquals(Balance.CAPPED_TAX, c.maxTax())
+        assertTrue(c.bondsHeld())
+        c.reach(1908, City.ELECTION_MONTH)
+        assertEquals(City.MAX_TAX, c.maxTax())
+        assertFalse(c.bondsHeld())
+    }
+
+    @Test
+    fun theRepealedOrdinanceIsHeldOutForTheTerm() {
+        var c = electionEve()
+        c.setOrdinance(Ordinance.BUILDING_CODE, true)
+        c.setOrdinance(Ordinance.PUBLIC_HEALTH_ACT, true)
+        assertNull(c.heldOrdinance())
+        c.approval = 10
+        c.runMonths(1)
+        // Through a save, so it's still held after a load.
+        c = SaveGame.read(SaveGame.write(c)).also { it.everything = true }
+        assertEquals(Ordinance.PUBLIC_HEALTH_ACT, c.heldOrdinance())
+        assertFalse(c.allows(Ordinance.PUBLIC_HEALTH_ACT))
+        c.setOrdinance(Ordinance.PUBLIC_HEALTH_ACT, true)
+        assertFalse(c.passed(Ordinance.PUBLIC_HEALTH_ACT))
+        // The rest are the council's to repeal and pass.
+        c.setOrdinance(Ordinance.BUILDING_CODE, false)
+        c.setOrdinance(Ordinance.BUILDING_CODE, true)
+        assertTrue(c.passed(Ordinance.BUILDING_CODE))
+        c.reach(1908, City.ELECTION_MONTH - 1)
+        assertEquals(Ordinance.PUBLIC_HEALTH_ACT, c.heldOrdinance())
+        c.approval = 90
+        c.runMonths(1)
+        assertNull(c.heldOrdinance())
+        c.setOrdinance(Ordinance.PUBLIC_HEALTH_ACT, true)
+        assertTrue(c.passed(Ordinance.PUBLIC_HEALTH_ACT))
+    }
+
+    @Test
+    fun aLossWithNoOrdinanceRepealsNone() {
+        val c = electionEve()
+        c.setOrdinance(Ordinance.SUNDAY_CLOSING, true)
+        c.approval = 10
+        c.told()
+        c.runMonths(1)
+        assertNull(c.told().single { it.kind == EventKind.ElectionLost }.election?.repealed)
+        assertTrue(c.passed(Ordinance.SUNDAY_CLOSING))
+    }
+
+    @Test
+    fun aSecondLossInARowCapsTaxesLower() {
+        var c = electionEve()
+        c.approval = 10
+        c.runMonths(1)
+        assertEquals(Balance.CAPPED_TAX, c.maxTax())
+        // Through a save, so what it takes to tell is kept.
+        c = SaveGame.read(SaveGame.write(c))
+        assertEquals(Balance.CAPPED_TAX, c.maxTax())
+        c.reach(1908, City.ELECTION_MONTH - 1)
+        c.approval = 10
+        c.runMonths(1)
+        assertEquals(Balance.CAPPED_TAX_AGAIN, c.maxTax())
+        val back = SaveGame.read(SaveGame.write(c))
+        assertEquals(Balance.CAPPED_TAX_AGAIN, back.maxTax())
+        assertTrue(back.bondsHeld())
+        val e = back.chronicle.last { it.event.kind == EventKind.ElectionLost }.event
+        assertEquals(Balance.CAPPED_TAX_AGAIN, e.election?.cap)
+        // A win clears it, and the next loss is a first again.
+        c.reach(1912, City.ELECTION_MONTH - 1)
+        c.approval = 90
+        c.runMonths(1)
+        assertEquals(City.MAX_TAX, c.maxTax())
+        c.reach(1916, City.ELECTION_MONTH - 1)
+        c.approval = 10
+        c.runMonths(1)
+        assertEquals(Balance.CAPPED_TAX, c.maxTax())
+    }
+
+    @Test
+    fun anElectionIsToldOfAYearAheadOnce() {
+        var c = town(years = 0, year = 1901, big = true)
+        c.elections = true
+        c.reach(1903, City.ELECTION_MONTH - 1)
+        assertTrue(c.told().none { it.kind == EventKind.ElectionNear })
+        c.runMonths(1)
+        val e = c.told().single { it.kind == EventKind.ElectionNear }
+        assertEquals(c.vote(), e.count)
+        assertNotNull(e.election?.concern)
+        // Only advice when it'd be lost.
+        c.approval = 20
+        c.updateAdvice()
+        val a = c.advice.single { it.kind == AdviceKind.ELECTION }
+        assertEquals(20, a.count)
+        assertEquals(c.worstConcern(), a.concern)
+        c.approval = 80
+        c.updateAdvice()
+        assertTrue(c.advice.none { it.kind == AdviceKind.ELECTION })
+        // Not told again, after a save either.
+        c = SaveGame.read(SaveGame.write(c))
+        c.reach(1904, City.ELECTION_MONTH - 1)
+        assertTrue(c.told().none { it.kind == EventKind.ElectionNear })
+    }
+
+    /** [c] saved as version 55 or 56 would have: without what came after. */
+    private fun older(c: City, version: Int): ByteArray {
+        c.chronicle.clear()
+        val b = SaveGame.write(c)
+        // 57 ends with the cap, the last election told of and the ordinance repealed, none here, 56 with the airport's tier and the noise, an empty layer's runs.
+        val noise = SaveWriter().also { it.layer(c.map.noise) }.bytes().size
+        val out = b.copyOf(b.size - 9 - if (version < 56) noise + 4 else 0)
+        for (k in 0..3) out[4 + k] = (version shr (24 - k * 8)).toByte()
+        return out
+    }
+
+    @Test
+    fun savesFromBeforeElectionsHadTeethStillLoad() {
+        for (version in listOf(55, 56)) {
+            val c = electionEve()
+            c.approval = 10
+            c.runMonths(1)
+            val back = SaveGame.read(older(c, version))
+            assertEquals(c.funds, back.funds)
+            assertEquals(c.stats.population, back.stats.population)
+            assertTrue(back.elections)
+            // Under way already: the cap stays as it was, and bonds can still be sold.
+            assertEquals(Balance.CAPPED_TAX_OLD, back.maxTax(), "version $version")
+            assertFalse(back.bondsHeld())
+            back.runMonths(1)
+        }
     }
 
     @Test
@@ -197,5 +391,67 @@ class OpinionTest {
         val g = assertNotNull(back.grant)
         assertEquals(GrantKind.SEWERS, g.kind)
         assertEquals(9_000L, g.amount)
+    }
+
+    private fun City.setFunds(v: Long) = City::class.java.getDeclaredField("funds").apply { isAccessible = true }.setLong(this, v)
+
+    private fun City.setTax(v: Int) {
+        residentialTax = v
+        commercialTax = v
+        industrialTax = v
+    }
+
+    @Test
+    fun aHoardCostsApprovalPastAFairReserve() {
+        val upkeep = 10_000L
+        val free = upkeep * Balance.HOARD_FREE
+        fun cost(funds: Long, tax: Int, up: Long = upkeep) = Opinion.hoard(funds, up, tax, tax, tax)
+        assertEquals(0, cost(free, 10))
+        assertEquals(Balance.HOARD_COST / 2, cost(free * 3, 10))
+        assertEquals(Balance.HOARD_COST, cost(free * Balance.HOARD_FULL, 10))
+        assertEquals(Balance.HOARD_COST, cost(Long.MAX_VALUE / 4, 20))
+        // Lower taxes ease it, and nobody minds at a low rate.
+        assertTrue(cost(free * 5, 5) in 1 until cost(free * 5, 6))
+        for (tax in 0..Balance.HOARD_LOW_TAX) assertEquals(0, cost(free * 100, tax))
+        // A small town, or one in debt, can save up for its first big things.
+        assertEquals(0, cost(Balance.HOARD_FLOOR, 12, up = 200))
+        assertEquals(0, cost(-50_000, 12))
+    }
+
+    @Test
+    fun aHoardWearsApprovalDownUntilItsSpentOrTaxesCome() {
+        val c = town()
+        c.setTax(10)
+        c.setFunds(20_000)
+        val i = homeTile(c)
+        val mood = c.moodAt(i)
+        c.updateAdvice()
+        assertEquals(0, c.hoard())
+        assertTrue(c.advice.none { it.kind == AdviceKind.HOARD })
+        c.setFunds(50_000_000)
+        c.updateAdvice()
+        assertEquals(Balance.HOARD_COST, c.hoard())
+        assertEquals(mood - Balance.HOARD_COST, c.moodAt(i))
+        assertEquals(Concern.TAXES, c.worstConcern())
+        assertTrue(c.advice.any { it.kind == AdviceKind.HOARD })
+        val spent = SaveGame.read(SaveGame.write(c))
+        val low = SaveGame.read(SaveGame.write(c))
+        // Nothing of it is saved: it's worked out again from the funds and taxes.
+        assertEquals(c.hoard(), low.hoard())
+        spent.setFunds(20_000)
+        low.setTax(Balance.HOARD_LOW_TAX)
+        for (t in listOf(c, spent, low)) t.runMonths(12)
+        assertTrue(c.approval + 10 < spent.approval, "${c.approval} hoarding, ${spent.approval} spent")
+        assertTrue(c.approval + 10 < low.approval, "${c.approval} hoarding, ${low.approval} at low taxes")
+    }
+
+    @Test
+    fun aSandboxHasNoHoard() {
+        val c = town()
+        c.setTax(12)
+        c.setFunds(50_000_000)
+        assertTrue(c.hoard() > 0)
+        c.sandbox = true
+        assertEquals(0, c.hoard())
     }
 }

@@ -144,6 +144,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import com.rm.infill.map.MapGestures
 import com.rm.infill.res.Res
+import com.rm.infill.res.skip_running
+import com.rm.infill.res.skip_said
+import com.rm.infill.res.skip_stop
+import com.rm.infill.sim.SkipAhead
+import com.rm.infill.sim.SkipStop
+import com.rm.infill.ui.SkipIcon
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration
+import com.rm.infill.ui.SkipSticks
+import com.rm.infill.res.month_short
+import com.rm.infill.res.date
+import org.jetbrains.compose.resources.stringArrayResource
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
+import com.rm.infill.ui.ChromeBox
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import com.rm.infill.res.paused_hint
 import com.rm.infill.res.play
 import com.rm.infill.res.cursor_far_down
@@ -384,6 +403,8 @@ fun App() {
                 LocalPlayedByKeys provides remember { { keyboardPlay } },
             ) {
                 PadMoves(settings) { keyboardPlay = true }
+                val inFront = LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(inFront) { if (!inFront) Escape.letGo() }
                 Box(
                     Modifier.fillMaxSize()
                         .onFocusChanged { WindowTab.appFocused = it.hasFocus }
@@ -393,6 +414,7 @@ fun App() {
                             val esc = e.key == Key.Escape && e.type == KeyEventType.KeyDown && Escape.press()
                             // Tab goes to the window on top, if the keys are still behind it.
                             val tab = !reading.value && e.key == Key.Tab && e.type == KeyEventType.KeyDown && WindowTab.press()
+                            if (e.key == Key.Escape && e.type == KeyEventType.KeyUp) Escape.letGo()
                             esc || tab || (reading.value && e.type == KeyEventType.KeyDown)
                         }
                         .pointerInput(Unit) {
@@ -519,6 +541,7 @@ private fun Screens(settings: Settings, reading: MutableState<Boolean>) {
     var disastersOpen by remember { mutableStateOf(false) }
     var achievementsOpen by remember { mutableStateOf(false) }
     val mapPhoto = remember { MapPhoto() }
+    val skipLink = remember { SkipLink() }
     var menuOpen by remember { mutableStateOf(false) }
     val notice = remember { mutableStateOf<Message?>(null) }
     var savesChanged by remember { mutableIntStateOf(0) }
@@ -592,8 +615,9 @@ private fun Screens(settings: Settings, reading: MutableState<Boolean>) {
         val file = city.region ?: return
         val r = (if (regionFile == file) region else null) ?: readRegion(file) ?: return
         val townFile = r.townFile(file, city.square)
-        platform.writeSave(townFile, game.saveBytes())
-        game.locked { r.record(city, townFile) }
+        // The town and what the region keeps of it, from the same day.
+        val bytes = game.whole { r.record(city, townFile); SaveGame.write(city) }
+        platform.writeSave(townFile, bytes)
         platform.writeSave(file, r.write())
         region = r
         regionFile = file
@@ -695,7 +719,8 @@ private fun Screens(settings: Settings, reading: MutableState<Boolean>) {
     val music = remember { Music() }
     LaunchedEffect(Unit) {
         platform.onHidden {
-            current?.let { platform.writeSave(AUTOSAVE, it.saveBytes()) }
+            // A desktop's window may be closing, so there it waits for the save however long it takes.
+            current?.saveSoon(if (platform.onDesktop) Duration.INFINITE else HIDDEN_WAIT) { platform.writeSave(AUTOSAVE, it) }
             AudioEngine.pause(true)
             music.pause(true)
         }
@@ -734,14 +759,14 @@ private fun Screens(settings: Settings, reading: MutableState<Boolean>) {
         )
         Screen.New -> NewCityScreen(
             firstTown = remember { platform.saves().isEmpty() },
-            onStart = { name, seed, options, grid, side, guide, sandbox ->
+            onStart = { name, seed, options, grid, side, guide, sandbox, elections ->
                 if (grid > 0) {
                     val file = "region-" + saveFileName(name)
-                    platform.writeSave(file, Region(name, seed, options, grid, side).write())
+                    platform.writeSave(file, Region(name, seed, options, grid, side).also { it.elections = elections }.write())
                     savesChanged++
                     openRegion(file)
                 } else {
-                    game = GameState(City(seed, side, side, options).also { it.name = name; it.sandbox = sandbox; if (guide) it.guide = 0; it.startInMonth(City.NEW_TOWN_MONTH) })
+                    game = GameState(City(seed, side, side, options).also { it.name = name; it.sandbox = sandbox; it.elections = elections; if (guide) it.guide = 0; it.startInMonth(City.NEW_TOWN_MONTH) })
                     screen = Screen.Game
                 }
             },
@@ -777,7 +802,7 @@ private fun Screens(settings: Settings, reading: MutableState<Boolean>) {
             key(g) {
                 GameScreen(
                     g, settings, notice, windowOpen = menuOpen || loadOpen || settingsOpen || disastersOpen, hold = loading != null,
-                    onMenu = { menuOpen = true }, onNewMonth = { autosaveAway() }, photo = mapPhoto,
+                    onMenu = { menuOpen = true }, onNewMonth = { autosaveAway() }, photo = mapPhoto, skipLink = skipLink,
                 )
             }
         }
@@ -801,6 +826,7 @@ private fun Screens(settings: Settings, reading: MutableState<Boolean>) {
             onClose = { menuOpen = false },
             onDisasters = game?.let { { disastersOpen = true } },
             onAchievements = { achievementsOpen = true; menuOpen = false },
+            onSkip = if (game == null || skipLink.fits) null else ({ menuOpen = false; skipLink.asked = true }),
             onShare = game?.let { g ->
                 {
                     menuOpen = false
@@ -906,6 +932,7 @@ private fun GameScreen(
     onNewMonth: suspend () -> Unit,
     photo: MapPhoto? = null,
     hold: Boolean = false,
+    skipLink: SkipLink = remember { SkipLink() },
 ) {
     run {
         val city = game.city
@@ -945,6 +972,8 @@ private fun GameScreen(
         // The keyboard's cursor on the map, there once a key has moved it, gone at the next touch or click.
         var cursor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
         var message by notice
+        // Waiting for the one that's up to go.
+        var nextMessage by remember { mutableStateOf<Message?>(null) }
         var serviceKind by remember { mutableStateOf(ServiceKind.Police) }
         var overlay by remember { mutableStateOf(Overlay.None) }
         var choosingOverlay by remember { mutableStateOf(false) }
@@ -999,29 +1028,44 @@ private fun GameScreen(
         var dayProgress by remember { mutableFloatStateOf(0f) }
         // Kept across a pause or a change of speed, which start the loop below again.
         val simDays = remember { SimDays() }
+        // Skipping ahead, from its start until the sim's let go of the day it stopped on; [stopping] once the player's stopped it.
+        // The game's paused all through it, as it's left when it stops.
+        var skip by remember { mutableStateOf<SkipAhead?>(null) }
+        var stopping by remember { mutableStateOf(false) }
+        val skipping = skip != null && !stopping
+        // A day and night in a few seconds would flash, so from the top speed up it's always mid-morning.
+        val steady = skip != null || SPEEDS[speed] >= STEADY_LIGHT
         var hourShift by remember { mutableFloatStateOf(0f) }
         // Each month is one day and night, starting at dawn on the first. Shadows move a step
         // at a time and the light a little more often, so the screen isn't redrawn every frame for it.
         val hour by remember {
             derivedStateOf {
                 game.revision
-                shownHour(game.shownDay, game.shownMonth, game.shownYear, simDays.counted, dayProgress, hourShift)
+                if (skip != null || SPEEDS[speed] >= STEADY_LIGHT) Sky.hourOf(Graphics.FIXED_STEP)
+                else shownHour(game.shownDay, game.shownMonth, game.shownYear, simDays.counted, dayProgress, hourShift)
             }
         }
         var lookOverride by remember { mutableIntStateOf(-1) }
         game.revision
         val w = city.weather
         var weatherOverride by remember { mutableIntStateOf(-1) }
+        // The weather turns every second or so at the top speed, so the sky's held clear with the light.
         val weather = if (weatherOverride >= 0) DEV_WEATHER[weatherOverride]
+        else if (steady) WeatherLook.CLEAR.copy(smog = city.stats.smog)
         else WeatherLook.of(w.cloud, w.precipitation, w.intensity, w.fog, w.windDirection, w.windSpeed, city.stats.smog)
         // Snow on the ground decides the winter look; a winter month without it is bare.
         val seasonal = Seasons.lookFor(city.month, city.climate)
+        // While skipping the season's held too: a small town's year goes by in a second or two.
+        val heldLook = remember { intArrayOf(-1) }
         val look = when {
             lookOverride >= 0 -> lookOverride
+            skip != null && heldLook[0] >= 0 -> heldLook[0]
+            steady -> seasonal
             w.snowCover >= Weather.SNOW_LOOK -> Atlas.SNOW
             seasonal == Atlas.SNOW -> Atlas.BARE
             else -> seasonal
         }
+        heldLook[0] = look
         val month = if (lookOverride >= 0) Seasons.monthOf(lookOverride) else city.month
         val sunStep by remember { derivedStateOf { Sky.step(hour) } }
         val lightStep by remember { derivedStateOf { (hour * LIGHT_STEPS_PER_HOUR).toInt() } }
@@ -1030,18 +1074,19 @@ private fun GameScreen(
         val clear = weather.clearness
         // Going fast, the shadows stay where they were when it sped up, sun step and month both.
         val heldSun = remember { IntArray(2) { -1 } }
-        val fast = SPEEDS[speed] >= Graphics.FAST_SHADOWS
+        val fast = steady || SPEEDS[speed] >= Graphics.FAST_SHADOWS
         if (!fast || heldSun[0] < 0) {
             heldSun[0] = sunStep
             heldSun[1] = month
         }
         val sunMonth = if (fast) heldSun[1] else month
-        val shadowStep = graphics.sunStep(if (fast) heldSun[0] else sunStep, fast, sunMonth) * 4 + clear
+        val shadowStep = graphics.sunStep(if (fast && !steady) heldSun[0] else sunStep, fast, sunMonth) * 4 + clear
         val sun = remember(shadowStep, sunMonth) {
             Sky.sun(shadowStep / 4, sunMonth).let { it.copy(strength = it.strength * SHADOW_KEEP[clear]) }
         }
-        val skyTint = remember(lightStep, month) { Sky.tint(lightStep / LIGHT_STEPS_PER_HOUR, month) }
-        val dark = remember(lightStep, month) { Sky.dark(lightStep / LIGHT_STEPS_PER_HOUR, month) }
+        val lightMonth = if (steady) sunMonth else month
+        val skyTint = remember(lightStep, lightMonth) { Sky.tint(lightStep / LIGHT_STEPS_PER_HOUR, lightMonth) }
+        val dark = remember(lightStep, lightMonth) { Sky.dark(lightStep / LIGHT_STEPS_PER_HOUR, lightMonth) }
 
         /** Tells of what's happened: a message, or a new era, which stops the clock. */
         /** Says so when the town earns an achievement, now or with [e]. */
@@ -1058,7 +1103,10 @@ private fun GameScreen(
                 heldEvents += e
                 return
             }
-            Sounds.event(e.kind)
+            // From days the sim had when the skip was asked for: it stops for those too.
+            skip?.hear(e)
+            // Skipping, a year's news would all sound at once.
+            if (skip == null || e.kind in SkipAhead.STOPS_FOR) Sounds.event(e.kind)
             // A challenge met, or its time out: the era card says how it went.
             if (e.kind == EventKind.ChallengeWon || e.kind == EventKind.ChallengeLost) {
                 eraShown = city.era
@@ -1114,6 +1162,39 @@ private fun GameScreen(
             }
         }
 
+        // Skipping ahead: a few days after another on the sim's thread, as fast as it goes, shown in between.
+        val saver = rememberCoroutineScope()
+        LaunchedEffect(skip) {
+            val run = skip ?: return@LaunchedEffect
+            var stop: SkipStop? = null
+            var months = 0
+            try {
+                // Days the clock had shown but the sim never had are let go: the skip starts where the sim is.
+                simDays.forget()
+                dayProgress = 0f
+                while (stop == null && !run.cancelled) {
+                    val month = game.shownMonth
+                    stop = game.skip(run, ::showEvent)
+                    if (game.shownMonth != month) {
+                        months++
+                        achievements()
+                    }
+                    withFrameNanos { }
+                }
+            } finally {
+                dayProgress = 0f
+                skip = null
+                stopping = false
+            }
+            stop?.let { messageOf(it, game.shownYear) }?.let { said ->
+                // An achievement just earned is told after.
+                nextMessage = message?.takeIf { it.text == Res.string.achievement_earned }
+                message = said
+            }
+            // Saved once at the end rather than each month.
+            if (months > 0) saver.launch { onNewMonth() }
+        }
+
         LaunchedEffect(hold) {
             if (!hold) {
                 val waiting = heldEvents.toList()
@@ -1124,8 +1205,9 @@ private fun GameScreen(
 
         LaunchedEffect(message) {
             if (message != null) {
-                delay(MESSAGE_MS)
-                message = null
+                delay(if (message?.long == true) LONG_MESSAGE_MS else MESSAGE_MS)
+                message = nextMessage
+                nextMessage = null
             }
         }
 
@@ -1303,6 +1385,30 @@ private fun GameScreen(
         fun othersOpen() = ordinancesOpen || chronicleOpen || edgeAsk != null || linesOpen || districtsOpen || eraShown != null
         fun closeOthers() {
             ordinancesOpen = false; chronicleOpen = false; edgeAsk = null; linesOpen = false; districtsOpen = false; eraShown = null
+        }
+
+        /** Skips ahead, unless a window or the menu's over the map. */
+        fun startSkip() {
+            if (skip != null || windowOpen || hold || othersOpen() || panels.open.isNotEmpty() && dockedPanel == null) return
+            drag = null
+            paused = true
+            stopping = false
+            // With the keys on the map, any of them stops it.
+            runCatching { focus.requestFocus() }
+            skip = SkipAhead(game.untold)
+        }
+
+        fun stopSkip() {
+            skip?.cancel()
+            stopping = true
+        }
+
+        // From the menu, where the strip has no room for the button.
+        LaunchedEffect(skipLink.asked, windowOpen) {
+            if (skipLink.asked && !windowOpen) {
+                skipLink.asked = false
+                startSkip()
+            }
         }
 
         fun showPanel(p: SidePanel) {
@@ -1546,6 +1652,8 @@ private fun GameScreen(
             KeyAction.Speed3 -> { speed = 2; paused = false }
             KeyAction.Speed4 -> { speed = 3; paused = false }
             KeyAction.Speed5 -> { speed = 4; paused = false }
+            KeyAction.Speed6 -> { speed = 5; paused = false }
+            KeyAction.SkipAhead -> startSkip()
             KeyAction.Pause -> paused = !paused
             KeyAction.Undo -> undo()
             KeyAction.Redo -> redo()
@@ -1598,8 +1706,15 @@ private fun GameScreen(
             keys.onPad(b, true, pad) { doAction(it) }
         }
         // The sticks: the left one moves the cursor, quicker the further it's pushed, and the right one pans.
+        // A push of either stops a skip, and does nothing else till they're let go.
+        val sticks = remember { SkipSticks() }
         LaunchedEffect(Unit) {
-            snapshotFlow { Pad.moving && mapFocused }.collectLatest { on ->
+            snapshotFlow { Triple(Pad.left != Offset.Zero, Pad.right != Offset.Zero, skip != null) }.collect { (l, r, on) ->
+                if (sticks.moved(l, r, on)) stopSkip()
+            }
+        }
+        LaunchedEffect(Unit) {
+            snapshotFlow { Pad.moving && mapFocused && skip == null && !sticks.spent }.collectLatest { on ->
                 if (!on) return@collectLatest
                 var last = withFrameNanos { it }
                 var fx = 0f
@@ -1677,6 +1792,12 @@ private fun GameScreen(
                     }
                 }
                 .onPreviewKeyEvent { event ->
+                    if (skipping) {
+                        // Any key stops it and does nothing else. One held since it started doesn't.
+                        if (event.type == KeyEventType.KeyUp) keys.onKey(event) {}
+                        else if (event.key != Key.VolumeUp && event.key != Key.VolumeDown && keys.swallow(event)) stopSkip()
+                        return@onPreviewKeyEvent event.key != Key.VolumeUp && event.key != Key.VolumeDown
+                    }
                     // With a button, a tray or a window focused, Tab, Enter and the arrows are theirs.
                     if (!mapFocused) return@onPreviewKeyEvent false
                     keys.onKey(event) { action ->
@@ -1688,7 +1809,7 @@ private fun GameScreen(
             val screenHeight = maxHeight
             viewSize = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
             MapView(
-                game, atlas, camera, look, shadowStep, sun, skyTint, dark, weather, !paused, SPEEDS[speed].toFloat(), graphics, gestures, preview, costText, overlay,
+                game, atlas, camera, look, shadowStep, sun, skyTint, dark, weather, !paused || skipping, (if (skipping) SPEEDS.last() else SPEEDS[speed]).toFloat(), graphics, gestures, preview, costText, overlay,
                 underground = tool == Tool.Water || tunnelling && (tool == Tool.Road || tool == Tool.Rail && railKind == RailKind.Track) ||
                     tool == Tool.Bulldoze && bulldozeKind == BulldozeKind.Tunnel || (tool == Tool.Transit && (transitKind == TransitKind.Subway || transitKind == TransitKind.Station)) ||
                     (tool == Tool.Power && powerKind.buried) || (tool == Tool.Phone && phoneKind.duct),
@@ -1757,6 +1878,9 @@ private fun GameScreen(
                 val tools = if (screenHeight < RAIL_FULL.dp) RAIL_ROOM else 0.dp
                 Modifier.padding(start = if (toolsRight) panel else tools, end = if (toolsRight) tools else panel)
             }
+            // On a sideways phone the strip takes most of the width, so it sits in what the tools leave.
+            val besideStrip = if (layout.large || !sideTools) beside
+                else Modifier.padding(start = if (toolsRight) 0.dp else RAIL_ROOM, end = if (toolsRight) RAIL_ROOM else 0.dp)
             // The tray on a large screen can reach the tools at the side too, unless there's width to spare.
             val besideTray = if (!layout.large) beside else {
                 val panel = if (sideShown) DOCK_WIDTH + DOCK_GAP else 0.dp
@@ -1818,7 +1942,7 @@ private fun GameScreen(
                 )
             }
             StatusStrip(
-                game, onMenu, paused, { paused = !paused }, speed, { speed = (speed + 1) % SPEEDS.size },
+                game, onMenu, paused && !skipping, { paused = !paused }, speed, { speed = (speed + 1) % SPEEDS.size },
                 overlay != Overlay.None || choosingOverlay, { if (overlay != Overlay.None) viewTab = viewGroup(overlay); choosingOverlay = !choosingOverlay },
                 { showPanel(SidePanel.Budget) }, { showPanel(SidePanel.People) }, { eraShown = city.era },
                 Sky.sun(sunStep, month).strength == 0f, layout.compact || layout.narrow,
@@ -1836,7 +1960,7 @@ private fun GameScreen(
                         .align(Alignment.TopCenter)
                         .onSizeChanged { stripSize = it }
                         .windowInsetsPadding(safe.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                        .then(beside)
+                        .then(besideStrip)
                         .padding(gap)
                         // Two lines take the width, so their ends line up.
                         .then(if (twoLines) Modifier.fillMaxWidth() else Modifier)
@@ -1844,6 +1968,7 @@ private fun GameScreen(
                 cameras = cameras,
                 onDemand = { showPanel(SidePanel.Demand) },
                 onNormalSpeed = { speed = 1 },
+                skipping = skipping, onSkip = ::startSkip, onSkipFits = { skipLink.fits = it },
             )
             // Under the strip, however many lines it takes: what's holding the town back, then any message.
             Column(
@@ -1851,7 +1976,7 @@ private fun GameScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = with(LocalDensity.current) { stripSize.height.toDp() })
                     .windowInsetsPadding(safe.only(WindowInsetsSides.Horizontal))
-                    .then(beside)
+                    .then(besideStrip)
                     .padding(horizontal = gap),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1860,7 +1985,7 @@ private fun GameScreen(
                 // The guided first town, a step at a time; each step ticks off when the town shows it.
                 if (city.guide >= 0) {
                     val step = GuideStep.entries.getOrElse(city.guide) { GuideStep.DONE }
-                    val seen = GuideSeen(!paused, budgetSeen)
+                    val seen = GuideSeen(!paused || skipping, budgetSeen)
                     LaunchedEffect(step, game.revision, paused, budgetSeen) {
                         // Asked again while the sim has the town, as nothing else may change to bring this round.
                         var done = game.tryLocked { guideDone(step, city, seen) }
@@ -1873,7 +1998,7 @@ private fun GameScreen(
                     GuideCard(step, { game.setGuide(-1) }, island = city.island)
                 }
                 // A new town waits, paused, until play is pressed; this says so, and starts it.
-                if (paused && city.stats.population == 0 && city.guide < 0) {
+                if (paused && !skipping && city.stats.population == 0 && city.guide < 0) {
                     MessageChip(stringResource(Res.string.paused_hint), { paused = false }, clickLabel = stringResource(Res.string.play))
                 }
                 // No way in shows the moment it's so and goes the moment a road's out, without waiting for the month to end.
@@ -1882,6 +2007,19 @@ private fun GameScreen(
                     if (needsWayIn) listOf(Advice(AdviceKind.NO_WAY_IN)) + rest else rest
                 }
                 AdviceLine(advice, { x, y -> camera.centreOn(x, y) })
+                if (skipping) {
+                    val months = stringArrayResource(Res.array.month_short)
+                    ChromeBox {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SkipIcon(Infill.colors.accent, Modifier.size(16.dp))
+                            val date = stringResource(Res.string.date, months.getOrElse(game.shownMonth) { "" }, game.shownYear)
+                            Text(stringResource(Res.string.skip_running, date), color = Infill.colors.text, fontSize = 14.sp)
+                        }
+                    }
+                }
                 message?.let { m ->
                     MessageChip(
                         messageText(m),
@@ -2040,6 +2178,49 @@ private fun GameScreen(
                 if (!docks && SidePanel.Opinion in panels.open) panel(SidePanel.Opinion)
                 if (!docks && SidePanel.Demand in panels.open) panel(SidePanel.Demand)
             }
+            // While skipping, over everything: any tap, click, button or Back stops it and goes no further.
+            BackButton(enabled = skipping) { stopSkip(); Escape.spend() }
+            PadListener(enabled = skipping) { _, pressed ->
+                if (pressed) stopSkip()
+                pressed
+            }
+            // Kept until the finger or the mouse button is up, so the rest of the press goes nowhere either.
+            var pressing by remember { mutableStateOf(false) }
+            // And for a moment after the wheel, which goes on turning.
+            var wheel by remember { mutableIntStateOf(0) }
+            LaunchedEffect(wheel) {
+                if (wheel > 0) {
+                    delay(WHEEL_REST_MS)
+                    wheel = 0
+                }
+            }
+            if (skipping || pressing || wheel > 0) {
+                val said = stringResource(Res.string.skip_said)
+                val stopLabel = stringResource(Res.string.skip_stop)
+                Box(
+                    Modifier.fillMaxSize().zIndex(3f)
+                        .semantics {
+                            contentDescription = said
+                            liveRegion = LiveRegionMode.Polite
+                            role = Role.Button
+                            onClick(label = stopLabel) { stopSkip(); true }
+                        }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                                    e.changes.forEach { it.consume() }
+                                    if (e.type == PointerEventType.Press) stopSkip()
+                                    if (e.type == PointerEventType.Scroll) {
+                                        wheel++
+                                        stopSkip()
+                                    }
+                                    pressing = e.changes.any { it.pressed }
+                                }
+                            }
+                        },
+                )
+            }
         }
         }
     }
@@ -2088,11 +2269,14 @@ private val DEV_WEATHER = listOf(
 
 /**
  * A month is one day and night, and lasts this long at normal speed. Slow is
- * half as fast, then four, ten and thirty times. No more than a few days run
- * in one frame; a slow device runs the fastest as fast as its sim keeps up.
+ * half as fast, then four, ten, thirty and a hundred times. No more than a few
+ * days run in one frame; a slow device runs the fastest as fast as its sim keeps up.
  */
 private const val SECONDS_PER_MONTH = 600.0
-private val SPEEDS = doubleArrayOf(0.5, 1.0, 4.0, 10.0, 30.0)
+private val SPEEDS = doubleArrayOf(0.5, 1.0, 4.0, 10.0, 30.0, 100.0)
+
+/** From this speed the light holds still, a day and night being only seconds long. */
+private const val STEADY_LIGHT = 100.0
 private const val MAX_DAYS_PER_FRAME = 4
 
 /** The most days kept waiting while the sim works out a long day, such as the turn of the month. */
@@ -2110,6 +2294,12 @@ internal class SimDays {
     private var flying = 0
     var counted by mutableIntStateOf(0)
         private set
+
+    /** Lets go of the days owed. Those the sim has already are still counted till it reports. */
+    fun forget() {
+        owed = 0
+        counted = flying
+    }
 
     fun due(days: Int) {
         owed += days
@@ -2142,6 +2332,13 @@ internal class SimDays {
     }
 }
 
+/** Between the menu and the town it's over: whether the strip has room for the skip button, and a skip asked for from the menu. */
+@androidx.compose.runtime.Stable
+internal class SkipLink {
+    var fits by mutableStateOf(true)
+    var asked by mutableStateOf(false)
+}
+
 /** How far through the day the clock waits when the sim's behind. */
 private const val DAY_END = 0.999f
 
@@ -2157,6 +2354,12 @@ internal fun shownHour(day: Int, month: Int, year: Int, owed: Int, progress: Flo
     val through = ((day - 1 + owed + progress) / days).coerceAtMost(MONTH_END)
     return (Sky.hourAt(through, month) + shift).mod(24f)
 }
+
+/** How long the mouse wheel's still for before it moves the map again, once it's stopped a skip. */
+private const val WHEEL_REST_MS = 300L
+
+/** How long the save as the app's hidden waits for the sim on the screen's thread, well short of when Android gives up on an app. */
+private val HIDDEN_WAIT = 1.seconds
 
 /** How long the guide waits before asking again while the sim has the town. */
 private const val GUIDE_RETRY_MS = 100L
@@ -2178,6 +2381,7 @@ private const val CAMERA_SHARE = 0.3f
 
 /** How long a message stays. */
 private const val MESSAGE_MS = 2500L
+private const val LONG_MESSAGE_MS = 8000L
 
 /** How often the light changes: this many times an hour of the game's day. */
 private const val LIGHT_STEPS_PER_HOUR = 8f

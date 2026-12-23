@@ -83,6 +83,26 @@ fun BackButton(enabled: Boolean, onBack: () -> Unit) {
 object Escape {
     internal val handlers = mutableListOf<() -> Unit>()
 
+    private var pressing = false
+    private var spent = false
+
     /** Does what Esc does now, and says whether there was anything. */
-    fun press(): Boolean = handlers.lastOrNull()?.let { it(); true } ?: false
+    fun press(): Boolean {
+        if (spent) return true
+        val handler = handlers.lastOrNull() ?: return false
+        pressing = true
+        handler()
+        pressing = false
+        return true
+    }
+
+    /** Called from a handler: Esc does nothing more till it's let go, however long it's held. The back button isn't touched. */
+    fun spend() {
+        if (pressing) spent = true
+    }
+
+    /** Esc came up, or the window lost the keys, so its coming up won't be heard. */
+    fun letGo() {
+        spent = false
+    }
 }

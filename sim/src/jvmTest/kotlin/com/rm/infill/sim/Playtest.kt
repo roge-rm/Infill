@@ -3,6 +3,7 @@ package com.rm.infill.sim
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.test.Test
 
@@ -22,6 +23,7 @@ class Playtest {
     private val NOTED = setOf(
         EventKind.Epidemic, EventKind.MedicalAdvance, EventKind.Drought, EventKind.StormSurge, EventKind.WorkedOut, EventKind.Protest,
         EventKind.GrantOffered, EventKind.GrantPaid, EventKind.GrantLapsed, EventKind.RiverFlood,
+        EventKind.ElectionNear, EventKind.ElectionWon, EventKind.ElectionLost,
     )
 
     private val out = System.getenv("PLAYTEST_OUT")?.let { File(it) }
@@ -37,6 +39,16 @@ class Playtest {
         "rail" to { play("rail", 37, TerrainOptions(water = 10, trees = 30, river = false), rail = true) },
         "hightax" to { play("hightax", 11, TerrainOptions(water = 10, trees = 30, river = false), tax = 10) },
         "coast" to { play("coast", 53, TerrainOptions(water = 10, trees = 30, river = false, sea = Sea.ONE_SIDE)) },
+        // The same terrain from other seeds, as one town proves little.
+        "rail2" to { play("rail2", 71, TerrainOptions(water = 10, trees = 30, river = false), rail = true) },
+        "coast2" to { play("coast2", 83, TerrainOptions(water = 10, trees = 30, river = false, sea = Sea.ONE_SIDE)) },
+        // Towns that hold elections.
+        "grid-e" to { play("grid-e", 11, TerrainOptions(water = 10, trees = 30, river = false), elections = true) },
+        "rail-e" to { play("rail-e", 37, TerrainOptions(water = 10, trees = 30, river = false), rail = true, elections = true) },
+        "hightax-e" to { play("hightax-e", 11, TerrainOptions(water = 10, trees = 30, river = false), tax = 10, elections = true) },
+        "river2" to { play("river2", 97, TerrainOptions(water = 30, trees = 40, river = true)) },
+        "river3" to { play("river3", 101, TerrainOptions(water = 30, trees = 40, river = true)) },
+        "river4" to { play("river4", 113, TerrainOptions(water = 30, trees = 40, river = true)) },
     )
 
     @Test
@@ -46,10 +58,11 @@ class Playtest {
         threads.forEach { it.join() }
     }
 
-    private fun play(name: String, seed: Long, terrain: TerrainOptions, rail: Boolean = false, tax: Int? = null) {
+    private fun play(name: String, seed: Long, terrain: TerrainOptions, rail: Boolean = false, tax: Int? = null, elections: Boolean = false) {
         val dir = out ?: return
         dir.mkdirs()
         val c = City(seed, 128, 128, terrain)
+        c.elections = elections
         val log = File(dir, "$name.log").printWriter()
         val p = Player(c, rail) { log.println("${c.year}-${(c.month + 1).toString().padStart(2, '0')} $it") }
         tax?.let {
@@ -57,6 +70,7 @@ class Playtest {
             c.commercialTax = it
             c.industrialTax = it
             p.taxFloor = it
+            p.holdsFloor = true
         }
         val csv = File(dir, "$name.csv").printWriter()
         csv.println(Player.HEADER)
@@ -72,6 +86,13 @@ class Playtest {
         val end = c.year + years
         var lastYear = c.year
         val saved = HashSet<Int>()
+        // Months ending in debt, and the most in a row.
+        var lastMonth = c.monthNow
+        var debt = 0
+        var debtRun = 0
+        var debtLongest = 0
+        var won = 0
+        var lost = 0
         while (c.year < end) {
             repeat(Balance.DEMAND_DAYS) {
                 val t0 = System.nanoTime()
@@ -83,9 +104,17 @@ class Playtest {
             }
             p.week()
             closures.day()
+            if (c.monthNow != lastMonth) {
+                lastMonth = c.monthNow
+                debtRun = if (c.funds < 0) debtRun + 1 else 0
+                if (debtRun > 0) debt++
+                debtLongest = max(debtLongest, debtRun)
+            }
             c.takeEvents { e ->
                 events++
                 if (e.kind in NOTED) news++
+                if (e.kind == EventKind.ElectionWon) won++
+                if (e.kind == EventKind.ElectionLost) lost++
                 if (e.kind in NOTED) log.println("${c.year}-${(c.month + 1).toString().padStart(2, '0')} news ${e.kind} ${e.type ?: ""} ${e.count}")
             }
             if (c.year in saveIn && c.month >= 6 && saved.add(c.year)) File(dir, "$name-${c.year}.infill").writeBytes(SaveGame.write(c))
@@ -103,6 +132,8 @@ class Playtest {
             }
         }
         csv.close()
+        log.println("months in debt: $debt, most in a row $debtLongest")
+        if (elections) log.println("elections won: $won, lost $lost")
         closures.write(File(dir, "$name-closures.txt"))
         log.close()
         pace.close()
@@ -132,6 +163,9 @@ class Player(private val c: City, private val withRail: Boolean, private val not
     private var weeks = 0
     private var lastUpkeep = 0L
     var taxFloor = Balance.DEFAULT_TAX
+
+    /** Whether taxes go back up to [taxFloor] once a lost election's cap lifts. */
+    var holdsFloor = false
     private val seen = HashSet<String>()
 
     fun start() {
@@ -253,7 +287,10 @@ class Player(private val c: City, private val withRail: Boolean, private val not
     private fun money() {
         val change = c.stats.income - c.stats.upkeep
         val taxes = listOf(c.residentialTax, c.commercialTax, c.industrialTax)
-        if (c.funds < 5000 && change < 0 && taxes.max() < 12) {
+        if (holdsFloor && taxes.max() < min(taxFloor, c.maxTax())) {
+            setTaxes(min(taxFloor, c.maxTax()) - taxes.max())
+            note("taxes back to ${c.residentialTax}")
+        } else if (c.funds < 5000 && change < 0 && taxes.max() < min(12, c.maxTax())) {
             setTaxes(1)
             note("taxes up to ${c.residentialTax}: funds ${c.funds}, a month ${change}")
         } else if (c.funds > max(20_000L, c.stats.upkeep * 6) && change > 0 && taxes.min() > floorNow() && weeks % 12 == 0) {
@@ -266,9 +303,9 @@ class Player(private val c: City, private val withRail: Boolean, private val not
     private fun floorNow(): Int = if (taxFloor == Balance.DEFAULT_TAX && c.funds > c.stats.upkeep * RICH_MONTHS) LOW_TAX else taxFloor
 
     private fun setTaxes(by: Int) {
-        c.residentialTax = (c.residentialTax + by).coerceIn(0, 20)
-        c.commercialTax = (c.commercialTax + by).coerceIn(0, 20)
-        c.industrialTax = (c.industrialTax + by).coerceIn(0, 20)
+        c.residentialTax = (c.residentialTax + by).coerceIn(0, c.maxTax())
+        c.commercialTax = (c.commercialTax + by).coerceIn(0, c.maxTax())
+        c.industrialTax = (c.industrialTax + by).coerceIn(0, c.maxTax())
     }
 
     private fun afford(cost: Long, keep: Long = 2000) = c.funds - cost >= keep
@@ -1359,7 +1396,7 @@ class Player(private val c: City, private val withRail: Boolean, private val not
             c.residentialTax, s.emptyHomes, s.health, s.onMains, s.onSewer, s.powered,
             blocks[Zone.RESIDENTIAL.toInt()], blocks[Zone.COMMERCIAL.toInt()], blocks[Zone.INDUSTRIAL.toInt()], blocks[Zone.FARMLAND.toInt()], blocks[Zone.OFFICE.toInt()],
             c.buildingCount, s.leisure, avg(m.crime, Zone.RESIDENTIAL), Ordinance.entries.count { c.passed(it) }, "\"$advice\"", "\"$next\"",
-            c.approval, Opinion.worst(c.era, c.concerns), s.pricedOut, s.roughSleepers, s.sheltered, c.drought, s.births, s.deaths,
+            c.approval, c.worstConcern(), s.pricedOut, s.roughSleepers, s.sheltered, c.drought, s.births, s.deaths,
             s.residentialIncome, s.commercialIncome, s.industrialIncome, s.officeIncome, s.fareIncome + s.duesIncome + s.tollIncome, s.tradeIncome,
             s.roadUpkeep + s.railUpkeep, s.waterUpkeep, s.powerUpkeep, s.policeUpkeep + s.fireUpkeep, s.parkUpkeep, s.schoolUpkeep + s.healthUpkeep,
             s.transitUpkeep, s.repairCost, s.environmentUpkeep, s.civicUpkeep, s.ordinanceCost, s.landBuilt, "\"${c.concerns.joinToString(" ")}\"", c.petitions.size, c.grant?.kind ?: "",
