@@ -30,7 +30,7 @@ class ChallengeMaker {
             Thread { town(dir, Challenge.THE_RIVER_RISES, 23, wet, 1925) { c -> c.map.bank.fill(0); c.map.stormPipe.fill(0) } },
             Thread {
                 town(dir, Challenge.INTO_THE_RED, 11, grid, 1950) { c ->
-                    // Deep in debt, past the limit, so the overseer comes in at the turn of the month.
+                    // Deep in debt, past the limit, so the overseer comes in as the challenge starts.
                     City::class.java.getDeclaredField("funds").apply { isAccessible = true }.setLong(c, -c.debtLimit() * 3 / 2)
                     City::class.java.getDeclaredField("rating").apply { isAccessible = true }.setInt(c, Bonds.RATINGS.size - 2)
                 }

@@ -191,6 +191,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
@@ -449,8 +450,16 @@ fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (
                     runCatching { whole.requestFocus() }
                 }
             }
+            // The keys wait here if nothing in the app has them.
+            fun waitHere() {
+                if (WindowTab.appFocused) return
+                waiting = true
+                runCatching { rest.requestFocus() }
+                // Nothing to wait for if it wasn't taken.
+                if (!resting) waiting = false
+            }
+            val tab = remember { { if (held) false else { take(); true } } }
             DisposableEffect(Unit) {
-                val tab = { if (held) false else { take(); true } }
                 WindowTab.windows += tab
                 onDispose { WindowTab.windows -= tab }
             }
@@ -508,17 +517,17 @@ fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (
                 val keyed = LocalKeyboardPlay.current
                 LaunchedEffect(Unit) {
                     if (!keyed) {
-                        if (!WindowTab.appFocused) {
-                            waiting = true
-                            runCatching { rest.requestFocus() }
-                            // Nothing to wait for if it wasn't taken.
-                            if (!resting) waiting = false
-                        }
+                        waitHere()
                         return@LaunchedEffect
                     }
                     // Buttons only take focus once the keys are in use.
                     inputMode.requestInputMode(InputMode.Keyboard)
                     runCatching { first.requestFocus() }
+                }
+                // Switching to another app and back can leave the keys nowhere, where Tab isn't heard: they wait in the top window again.
+                val windowFocused = LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(windowFocused) {
+                    if (windowFocused && WindowTab.windows.lastOrNull() === tab) waitHere()
                 }
                 // What stays put above the part that scrolls, such as tabs.
                 Column(Modifier.focusRequester(first).focusGroup()) {

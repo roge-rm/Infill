@@ -27,6 +27,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.dp
 import com.rm.infill.ui.theme.InfillTheme
 import kotlinx.coroutines.CoroutineDispatcher
@@ -42,6 +43,7 @@ import kotlin.test.assertTrue
 class WindowFocusTest {
     private inner class Play(keyed: Boolean, buttons: List<String> = listOf("one", "two")) {
         private var open by mutableStateOf(false)
+        private var over by mutableStateOf(false)
         private var clicked: String? = null
         private val behind = FocusRequester()
         private lateinit var focus: FocusManager
@@ -71,6 +73,9 @@ class WindowFocusTest {
                         if (open) WindowFrame("Window", { clicked = "close" }, help = "money") {
                             for (b in buttons) Box(Modifier.size(40.dp).clickable { clicked = b })
                         }
+                        if (over) WindowFrame("Over", { clicked = "over close" }) {
+                            Box(Modifier.size(40.dp).clickable { clicked = "over" })
+                        }
                     }
                 }
             }
@@ -84,6 +89,34 @@ class WindowFocusTest {
 
         fun open() {
             open = true
+            frames()
+        }
+
+        fun openOver() {
+            over = true
+            frames()
+        }
+
+        // The scene keeps these to itself: what the platform calls as its window loses and gets the keys.
+        private fun inside(name: String): Any =
+            ImageComposeScene::class.java.getDeclaredField(name).apply { isAccessible = true }.get(scene)
+
+        private val sceneFocus = (inside("scene") as ComposeScene).focusManager
+
+        private fun windowFocused(on: Boolean) {
+            inside("_windowInfo").let { info ->
+                info.javaClass.getMethod("setWindowFocused", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(info, on)
+            }
+        }
+
+        /** To another app and back. Where [takes] is set the platform gives the keys to the first thing that can have them on the way back. */
+        fun switchAway(takes: Boolean) {
+            sceneFocus.releaseFocus()
+            windowFocused(false)
+            frames()
+            assertFalse(WindowTab.appFocused)
+            windowFocused(true)
+            if (takes) sceneFocus.takeFocus(FocusDirection.Next)
             frames()
         }
 
@@ -194,6 +227,46 @@ class WindowFocusTest {
         assertEquals("close", at())
         tab()
         assertEquals("help", at())
+    }
+
+    @Test
+    fun firstTabGoesIntoTheWindowAfterAnotherApp() {
+        for (takes in listOf(false, true)) for (shift in listOf(false, true)) play(keyed = false) {
+            touch()
+            open()
+            switchAway(takes)
+            // Twice over, and still no button in the window has the keys.
+            switchAway(takes)
+            assertEquals(if (takes) "behind" else null, at(), "takes $takes")
+            tab(shift)
+            assertEquals("one", at(), "takes $takes, shift $shift")
+            repeat(4) {
+                move(FocusDirection.Up)
+                val now = at()
+                assertFalse(now == null || now == "behind", "up $it: $now")
+            }
+            switchAway(takes)
+            tab()
+            assertEquals("one", at(), "from a button, takes $takes")
+            tab()
+            assertEquals("two", at())
+            tab(shift = true)
+            tab(shift = true)
+            assertEquals("close", at())
+        }
+    }
+
+    @Test
+    fun firstTabGoesIntoTheTopWindowAfterAnotherApp() {
+        for (takes in listOf(false, true)) play(keyed = false) {
+            touch()
+            open()
+            openOver()
+            switchAway(takes)
+            assertEquals(if (takes) "behind" else null, at(), "takes $takes")
+            tab()
+            assertEquals("over", at(), "takes $takes")
+        }
     }
 
     @Test

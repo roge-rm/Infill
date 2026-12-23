@@ -62,7 +62,8 @@ class City(
      * Starts [c] in a town just read from its file: sets the goals' clock and the
      * challenge's own money, and works out from the town as it stands the figures
      * the file has from before it was set up, or doesn't keep: the budget's month,
-     * the opinion scores and how people get about.
+     * the opinion scores and how people get about. A town past its debt limit
+     * has the overseer in at once.
      */
     fun startChallenge(c: Challenge) {
         challenge = c
@@ -71,6 +72,12 @@ class City(
         traffic.lastModes.copyInto(stats.byMode)
         stats.greenTrips = greenTrips()
         money(pay = false)
+        if (pastDebtLimit()) {
+            // The overseer's in from the first day, and the budget's month is with its cuts.
+            overseerIn()
+            money(pay = false)
+            updateAdvice()
+        }
         scoreConcerns()
         // The graphs' last month to match.
         history.amendLast(Series.Funds, funds)
@@ -2242,6 +2249,8 @@ class City(
         traffic.carCycling = carCycling()
         if (networksDirty) updateNetworks()
         if (anyPipes && sourcesChanged()) updateWater()
+        // Always just after the networks, so a look at the town or a load since the last day makes no difference.
+        airportsToday = airports
         for (b in buildings.values) b.age++
         burnDay()
         rubbleDay()
@@ -2290,6 +2299,7 @@ class City(
         }
         if (pathwaysDirty) updatePathways()
         ticking = false
+        airportEarly = null
         // A change made while [between] let the screen in.
         if (networksDirty) updateWayIn()
         refreshViews()
@@ -5086,8 +5096,11 @@ class City(
      * of the map, a station on a line out, a port or an airport. A map with no
      * land at its edge, all sea, counts as open, since there's no road to build.
      */
-    fun hasWayIn(): Boolean =
-        connected || !landAtEdge || linkedPorts.isNotEmpty() || airportsNow.isNotEmpty() ||
+    fun hasWayIn(): Boolean = wayIn(airportEarly ?: airportsNow.isNotEmpty())
+
+    /** As [hasWayIn], with [byAir] for whether an airport's one. */
+    private fun wayIn(byAir: Boolean): Boolean =
+        connected || !landAtEdge || linkedPorts.isNotEmpty() || byAir ||
             railway.stops.indices.any { railway.buildings[it].type.station && railway.linked(it) }
 
     /** Sea all round: no road can reach the edge, so goods and visitors come and go by sea. */
@@ -5111,6 +5124,12 @@ class City(
     /** A day is being worked out, from the start of [tick] to its end, including while [between] lets the screen in. */
     private var ticking = false
 
+    /**
+     * Whether an airport's a way in, looked at early by [updateWayIn], or null
+     * to go by [airportsNow]. Only for the screen: the day goes by [airportsToday].
+     */
+    private var airportEarly: Boolean? = null
+
     /** Only the test that this changes no results turns it off. */
     internal var wayInAtOnce = true
 
@@ -5120,10 +5139,13 @@ class City(
      * before reading it ([networksDirty] and [railChanged] stay set), so a running
      * town's results don't change. A change made part way through a day waits for
      * [tick] to end. With a road out the railway and ports are left for the next
-     * day, since they can't change the answer.
+     * day, since they can't change the answer. An airport has to work as it does
+     * for the day ([worksAsAirport]), with the power, water and phones as they were
+     * last worked out, and be in reach of a road as it stands now.
      */
     private fun updateWayIn() {
-        if (ticking || !wayInAtOnce) return
+        if (ticking) return
+        if (!wayInAtOnce) return refreshViews()
         connected = map.road.indices.any { map.leadsOut(it) }
         // Only with [railChanged] set, or the next day wouldn't write it again.
         if (!connected && railChanged && (railway.buildings.isNotEmpty() || buildings.values.any { it.type.railway })) updateRail()
@@ -5132,7 +5154,23 @@ class City(
             // Looked at again once the day has put the bridges right.
             shippingDirty = true
         }
+        airportEarly = if (connected) null else buildings.values.any { worksAsAirport(it) && nearStreet(it) }
         refreshViews()
+    }
+
+    /** Whether a road lots can be reached from is within reach of [b], from the map as it is now; [accessOf] is as of the last day. */
+    private fun nearStreet(b: Building): Boolean {
+        val r = Balance.ROAD_REACH
+        val x1 = b.x + b.type.width - 1
+        val y1 = b.y + b.type.height - 1
+        for (y in b.y - r..y1 + r) for (x in b.x - r..x1 + r) {
+            if (!map.inside(x, y) || max(0, max(b.x - x, x - x1)) + max(0, max(b.y - y, y - y1)) > r) continue
+            val road = map.road[map.index(x, y)]
+            if (road == Road.NONE) continue
+            val type = RoadType.of(road)
+            if (type?.limited != true && type?.ramp != true) return true
+        }
+        return false
     }
 
     private fun networksChanged() {
@@ -5520,7 +5558,10 @@ class City(
 
     // ---- airports ----------------------------------------------------------------
 
-    private val airports get() = buildings.values.filter { it.type.airport && it.underway == 0 && it.outage == 0 && accessOf(it) >= 0 && working(it) }
+    private val airports get() = buildings.values.filter { worksAsAirport(it) && accessOf(it) >= 0 }
+
+    /** Whether [b] is an airport that's built, open and has enough of what it needs to work, whether or not a road reaches it. */
+    private fun worksAsAirport(b: Building): Boolean = b.type.airport && b.underway == 0 && b.outage == 0 && working(b)
 
     /**
      * The working airports as of the last day or change, for the screen, which
@@ -5528,6 +5569,12 @@ class City(
      */
     var airportsNow: List<Building> = emptyList()
         private set
+
+    /**
+     * The working airports the day's growth and demand go by, worked out near
+     * the start of each [tick]. Not saved, since nothing reads it between days.
+     */
+    private var airportsToday: List<Building> = emptyList()
 
     /** Brings what the screen reads in place of the town's own lists up to date: after each day and each change. */
     fun refreshViews() {
@@ -7467,7 +7514,7 @@ class City(
     /** Each zone grows or shrinks by its [daily] share, at least one building a day while there's any quota left. */
     private fun growDay() {
         // Homes are filled with newcomers as they grow, and newcomers need a way in.
-        val open = hasWayIn()
+        val open = wayIn(airportsToday.isNotEmpty())
         for (zone in 1 until Zone.COUNT) {
             if (!open && (zone == Zone.RESIDENTIAL.toInt() || zone == Zone.MIXED.toInt())) continue
             var today = 0
@@ -8589,8 +8636,9 @@ class City(
      * Industry answers the outside market, farms the market and the land's
      * goods brought in, offices the town's size and its airports, shops what
      * people spend, and homes the workers the jobs need plus a trickle of settlers.
+     * [flying] is the working airports: the day's for the town, the latest for the screen.
      */
-    private fun demandInputs(): DemandInputs {
+    private fun demandInputs(flying: List<Building>): DemandInputs {
         val s = stats
         val years = year - START_YEAR
         val market = (Balance.EXPORT_BASE + Balance.EXPORT_PER_RESIDENT * s.population) *
@@ -8612,7 +8660,7 @@ class City(
         val perHundred = Balance.OFFICES_1900 + (Balance.OFFICES_2000 - Balance.OFFICES_1900) * (years / 100.0).coerceIn(0.0, 1.0)
         val offices = Balance.OFFICE_BASE + s.population * perHundred / 100.0
         val remote = offices * Remote.share(year) / 100.0
-        val airOffices = airportsNow.sumOf { Balance.AIR_OFFICES[it.type.airTier] * fit(it) / 100 }.toDouble()
+        val airOffices = flying.sumOf { Balance.AIR_OFFICES[it.type.airTier] * fit(it) / 100 }.toDouble()
         // The shops answer what people spend, more the better off they are.
         val spendingJobs = s.spending / Balance.RESIDENTS_PER_SHOP_JOB.toDouble()
         val settlers = (Balance.SETTLERS + Balance.SETTLERS_PER_RESIDENT * s.population) * (if (railPassengers) Balance.RAIL_SETTLERS else 1.0) * Balance.AIR_SETTLERS[airTier] *
@@ -8632,7 +8680,7 @@ class City(
      */
     fun demandParts(): List<ZoneDemand> {
         val s = stats
-        val d = demandInputs()
+        val d = demandInputs(airportsNow)
         fun zone(zone: Byte, tax: Int, vararg parts: Pair<DemandSource, Double>): ZoneDemand {
             val gap = parts.sumOf { it.second }
             val total = taxed(gap, tax)
@@ -8681,7 +8729,7 @@ class City(
      */
     private fun demand() {
         val s = stats
-        val d = demandInputs()
+        val d = demandInputs(airportsToday)
         // What's going up already counts against demand.
         val industryGap = d.market + d.fromWorks - s.industryJobs
         s.industryDemand = taxed(industryGap - s.industryJobsComing, industrialTax)
@@ -9394,19 +9442,28 @@ class City(
             rating--
             events += CityEvent(EventKind.RatingUp, -1, -1, null, count = rating)
         }
-        if (!overseen && funds < -debtLimit()) {
-            overseen = true
-            rating = Bonds.RATINGS.size - 1
-            policeFunding = min(policeFunding, Balance.OVERSEER_FUNDING)
-            fireFunding = min(fireFunding, Balance.OVERSEER_FUNDING)
-            parkFunding = min(parkFunding, Balance.OVERSEER_FUNDING)
-            schoolFunding = min(schoolFunding, Balance.OVERSEER_FUNDING)
-            healthFunding = min(healthFunding, Balance.OVERSEER_FUNDING)
-            events += CityEvent(EventKind.OverseerIn, -1, -1, null)
+        if (pastDebtLimit()) {
+            overseerIn()
         } else if (overseen && funds >= 0) {
             overseen = false
             events += CityEvent(EventKind.OverseerOut, -1, -1, null)
         }
+    }
+
+    /** So far into debt the overseer has to come in, and it hasn't yet. */
+    private fun pastDebtLimit(): Boolean = !sandbox && !overseen && funds < -debtLimit()
+
+    /** Brings the overseer in: the worst rating, funding cut to what it allows, and the news of it. */
+    private fun overseerIn() {
+        overseen = true
+        goodMonths = 0
+        rating = Bonds.RATINGS.size - 1
+        policeFunding = min(policeFunding, Balance.OVERSEER_FUNDING)
+        fireFunding = min(fireFunding, Balance.OVERSEER_FUNDING)
+        parkFunding = min(parkFunding, Balance.OVERSEER_FUNDING)
+        schoolFunding = min(schoolFunding, Balance.OVERSEER_FUNDING)
+        healthFunding = min(healthFunding, Balance.OVERSEER_FUNDING)
+        events += CityEvent(EventKind.OverseerIn, -1, -1, null)
     }
 
     /** About what next month comes to: the last three months' net, less what bonds sold since then add. */
@@ -9791,6 +9848,9 @@ class City(
         // Lots cleared lately and their days left.
         w.count(rubbleLots.size)
         for (i in rubbleLots.sorted()) { w.int(i); w.int(map.rubble[i].toInt()) }
+        // Since version 56: the airports' tier and noise as of the month's turn.
+        w.int(airTier)
+        w.layer(map.noise)
     }
 
     companion object {
@@ -10198,6 +10258,10 @@ class City(
                                 c.map.rubble[i] = r.int().toByte()
                                 c.rubbleLots += i
                             }
+                            if (version >= 56) {
+                                c.airTier = r.int()
+                                r.layer(c.map.noise)
+                            }
                         }
                     }
                 } else {
@@ -10214,7 +10278,7 @@ class City(
                 savedLoad?.copyInto(c.grid.load)
                 c.updateNetworks()
                 c.markContainerTrains()
-                c.updateAirports()
+                if (version < 56) c.updateAirports()
                 savedLoad?.copyInto(c.grid.load)
                 // Worked out again on the first day only if the saved town would have, from the load it had.
                 c.networksDirty = savedDirty

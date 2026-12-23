@@ -1048,6 +1048,8 @@ private fun GameScreen(
             achievements(e)
         }
 
+        // What's already happened as the town opens, such as a challenge starting with the overseer in.
+        LaunchedEffect(Unit) { game.takeEvents(::showEvent) }
 
         // Time runs at the chosen speed while the game isn't paused, a few days a frame at most.
         LaunchedEffect(paused, speed) {
