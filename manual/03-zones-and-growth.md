@@ -40,7 +40,7 @@ Each kind of building has a ladder, and a lot climbs it a rung at a time, from a
 - the power, mains water and sewer it needs,
 - and for shops, offices and works, enough workers with the schooling they want.
 
-The first rung of every ladder needs nothing but the road. Most second rungs want power, the next mains water, and medium density and up the sewer as well. Towers also need a ladder company within reach for fires.
+The first rung of every ladder needs nothing but the road. Most second rungs want power, the next mains water, and medium density and up the sewer as well. Towers also need a ladder company within reach for fires, and **Inspect** and the advice line say so when that's all one is waiting for.
 
 New buildings take time to go up, longer for bigger ones, and twice as long in freezing weather. A building has to stand at least half a year before it's pulled down for something bigger, and its people move out while the new one goes up. Big buildings take in the lots beside them.
 
@@ -50,7 +50,7 @@ A lot whose building comes down, burns down or is bulldozed lies cleared for a w
 
 ## Staff
 
-Shops, offices, works and farms are staffed by the workers who get to them each month. Workers take the nearest jobs first, so work far from the homes, cut off from them or behind jams gets fewer. A building makes and sells for the share of its staff it has, and pays half its tax however short it is and the rest by its staff. One under 40% staffed for six months in a row stops growing and may drop a rung. Work that drops a rung this way doesn't grow again until it's 40% staffed for a month. Work doesn't go up where no worker could get within an hour and a half of travel that month, by any way they get about; once a road, bridge or line lets them, it can grow again the month after. **Inspect** shows a building's staff and why it's short: workers can't get there, the town hasn't enough workers, or not enough with the schooling the work wants.
+Shops, offices, works and farms are staffed by the workers who get to them each month. Workers take the nearest jobs first, so work far from the homes, cut off from them or behind jams gets fewer. A building makes and sells for the share of its staff it has, and pays half its tax however short it is and the rest by its staff. One under 40% staffed for six months in a row stops growing and may drop a rung. Work that drops a rung this way doesn't grow again until it's 40% staffed for a month. Work doesn't go up where no worker could get within an hour and a half of travel that month, by any way they get about; once a road, bridge or line lets them, it can grow again the month after. From 10,000 people on, works and farms only go up while the town has workers for them, or not too many jobs open already, as open jobs bring people in. When it hasn't and homes are wanted, the advice line says to zone more homes. **Inspect** shows a building's staff and why it's short: workers can't get there, the town hasn't enough workers, or not enough with the schooling the work wants.
 
 ## Appeal
 
@@ -72,7 +72,7 @@ The demand bars in the strip show what the town wants, worked out again each wee
 - Works are wanted for the outside market, which grows with the town and the years and rises and falls with the economy. A road to the edge, a freight yard, a freight terminal and a port all make it bigger. Works are also wanted for goods the town brings in that it could make.
 - Offices, once they come in, are wanted more and more as the town and the years grow.
 - Farms are wanted for food and timber, and for the market.
-- Mixed use takes from both homes and shops when both are wanted.
+- Mixed use takes from both homes and shops when both are wanted. It only comes down when there's too much of both.
 
 Lower taxes make every zone more wanted and higher taxes less. When there's more than the town wants, the least appealing buildings step down a rung, and empty homes go first.
 
@@ -86,7 +86,7 @@ Zoning over a building with a different zone leaves it standing, marked as not f
 
 Bulldozing costs $15 a tile, plus what the owners are owed: more for homes and businesses on dear land, a quarter for empty homes, and double for heritage buildings. The people living there move to empty homes, and anyone left over leaves town. The jobs are lost, and the neighbours are upset for a while, which puts homes nearby off.
 
-From 1960, works and mines that close leave brownfield behind, and nothing grows there until it's cleaned up. Bulldoze it to clean it up.
+From 1960, works and mines that close leave brownfield behind, and nothing grows there until it's cleaned up. Bulldoze it to clean it up, at $150 a tile, then zone it again. When a quarter of a wanted zone's lots lie empty on brownfield, the advice line says so and points at one.
 
 ## Filling in and digging out water
 

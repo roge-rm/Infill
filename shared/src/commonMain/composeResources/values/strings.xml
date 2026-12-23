@@ -440,9 +440,12 @@
     <string name="advice_no_road">%1$s can't grow: no road to their lots</string>
     <string name="advice_no_power">%1$s can't grow: no power</string>
     <string name="advice_no_water">%1$s can't grow: no mains water</string>
+    <string name="advice_no_pressure">%1$s can't grow: too far along the mains for the water to reach, build a water tower</string>
     <string name="advice_no_sewer">%1$s can't grow: no sewer</string>
     <string name="advice_no_staff">%1$s can't grow: not enough schooled workers</string>
     <string name="advice_unappealing">%1$s can't grow: nobody wants to build there</string>
+    <string name="advice_no_ladders">%1$s can't grow: towers need ladders in reach, build a ladder company</string>
+    <string name="advice_brownfield">%1$s held back by brownfield: bulldoze it to clean it up</string>
     <string name="advice_unreached">%1$s short of workers: they can't get there, link them to homes by road or transit</string>
     <string name="advice_few_workers">%1$s can't grow: not enough workers, zone more homes</string>
     <string name="advice_leisure">%1$s can't grow: too little to do nearby, build parks and leisure</string>
@@ -511,6 +514,7 @@
     <string name="advice_works">Works</string>
     <string name="advice_offices">Offices</string>
     <string name="advice_farms">Farms</string>
+    <string name="advice_mixed">Homes over shops</string>
     <plurals name="event_forced_out">
         <item quantity="one">%1$s person had nowhere to go and left town</item>
         <item quantity="other">%1$s people had nowhere to go and left town</item>

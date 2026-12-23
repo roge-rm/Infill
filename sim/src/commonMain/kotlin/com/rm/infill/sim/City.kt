@@ -245,6 +245,7 @@ class City(
         // A town just loaded hasn't worked out its mains and lines yet, and the deals go by them.
         updateNetworks()
         commute()
+        countHands()
         trade()
         // The lines and mains to them, with last month's deals.
         updateWater()
@@ -2175,7 +2176,11 @@ class City(
         }
     }
 
+    /** Told of each building as it goes, with what it comes down to or null; for the playtest to count. */
+    internal var onGone: ((Building, BuildingType?) -> Unit)? = null
+
     private fun removeBuilding(b: Building) {
+        onGone?.invoke(b, null)
         pathwaysDirty = true
         b.people?.let { departures += it.size }
         buildings.remove(b.id)
@@ -6168,6 +6173,12 @@ class City(
     /** People's worth of buildings on mains with no pressure at all: wanting water, though not counted short. */
     private var waterDry = 0
 
+    /**
+     * Whether each main is too far along from a source, or a tower, for any pressure, on a network that has some. Not
+     * saved: a load works it out again.
+     */
+    private var tooFar = BooleanArray(0)
+
     /** Last month's sewage at each outfall, by its tile, for fouling the water. */
     private val sewage = HashMap<Int, Int>()
 
@@ -6191,6 +6202,7 @@ class City(
             stats.waterIn = 0
             stats.waterOut = 0
             waterDry = 0
+            tooFar = BooleanArray(0)
             sewage.clear()
             sourcesNow = 0
             return
@@ -6238,6 +6250,9 @@ class City(
 
         // Which network each main is on, and each network's supply.
         val net = components(waterPipes)
+        val fed = HashSet<Int>()
+        for (i in 0 until m.size) if (steps[i] >= 0) fed += net[i]
+        tooFar = BooleanArray(m.size) { net[it] >= 0 && steps[it] < 0 && net[it] in fed }
         val supply = HashMap<Int, Int>()
         var total = 0
         sourcesNow = 0
@@ -7597,7 +7612,7 @@ class City(
                 (zone != Zone.FARMLAND || Land.fits(t, map.terrain[i], map.resource[i])) &&
                 (!t.needsPower || map.powered[i]) && (!t.needsWater || map.watered[i]) && (!t.needsSewer || map.sewered[i]) &&
                 // Businesses can't grow into what the town hasn't the people to staff.
-                (zone == Zone.RESIDENTIAL || zone == Zone.MIXED || !skillsShort(t)) &&
+                (zone == Zone.RESIDENTIAL || zone == Zone.MIXED || !skillsShort(t)) && !shortHanded(t, b) &&
                 (!t.large || assemblyAt(t, i, b) >= 0)
         }.sortedByDescending { Density.rank(it.density) }
     }
@@ -7744,6 +7759,7 @@ class City(
     private fun shrink(b: Building): Int {
         // What the zoning no longer allows comes right down.
         val previous = if (conforms(b)) b.type.previous else null
+        onGone?.invoke(b, previous)
         val removed: Int
         when {
             previous == null || b.underway > 0 -> {
@@ -8704,8 +8720,11 @@ class City(
         quota[Zone.INDUSTRIAL.toInt()] = cap(growOrShrink(taxed(industryGap, industrialTax), s.industryDemand), s.industryJobs)
         quota[Zone.FARMLAND.toInt()] = cap(growOrShrink(taxed(farmGap, industrialTax), s.farmDemand), s.farmJobs)
         quota[Zone.OFFICE.toInt()] = cap(growOrShrink(taxed(officeGap, commercialTax), s.officeDemand), s.officeJobs)
+        // Works and farms grow no faster than there are people to work there.
+        countHands()
+        for (z in intArrayOf(Zone.INDUSTRIAL.toInt(), Zone.FARMLAND.toInt())) quota[z] = min(quota[z], max(0, hands))
         // Homes over shops answer both: where both are wanted they take up to half of each, in people, and the rest is
-        // left to their own zones. Where either is overbuilt they come down too.
+        // left to their own zones. They come down only where both are overbuilt, by their share of the town's homes.
         val r = Zone.RESIDENTIAL.toInt()
         val sh = Zone.COMMERCIAL.toInt()
         quota[Zone.MIXED.toInt()] = when {
@@ -8714,13 +8733,61 @@ class City(
                 quota[r] -= it
                 quota[sh] -= it / Balance.MIXED_PEOPLE_PER_JOB
             }
-            else -> min(0, min(quota[r], quota[sh] * Balance.MIXED_PEOPLE_PER_JOB)) / 2
+            quota[r] < 0 && quota[sh] < 0 -> mixedToSpare(max(quota[r], quota[sh] * Balance.MIXED_PEOPLE_PER_JOB))
+            else -> 0
         }
         // Spread over the week until demand's worked out again. The short week at the end of a month
         // keeps the same pace, so growth doesn't rush then.
         val days = Balance.DEMAND_DAYS
         for (z in 1 until Zone.COUNT) daily[z] = (abs(quota[z]) + days - 1) / days
     }
+
+    /**
+     * How far homes over shops come down, negative, in a town with [over] people's worth too many of both: their share of
+     * its people, or 0 while that's less than the smallest of them holds.
+     */
+    private fun mixedToSpare(over: Int): Int {
+        if (stats.population == 0) return 0
+        var living = 0L
+        for (b in buildings.values) if (b.type.zone == Zone.MIXED) living += b.people?.size ?: 0
+        val share = (over * living / stats.population).toInt()
+        return if (share > -BuildingType.SHOPHOUSE.capacity) 0 else share
+    }
+
+    /**
+     * The workers new works and farms could count on: those in town, in the
+     * homes going up and next door, less the jobs there are and the ones coming. No limit in
+     * a small town, where the jobs come first and bring the people. Not saved:
+     * a load works it out again from the week's figures.
+     */
+    internal var hands = Int.MAX_VALUE
+        private set
+
+    private fun countHands() {
+        val s = stats
+        if (s.population < Balance.JOBS_FIRST) {
+            hands = Int.MAX_VALUE
+            return
+        }
+        val coming = s.shopJobsComing + s.industryJobsComing + s.farmJobsComing + s.officeJobsComing
+        val moving = s.homesComing.toLong() * s.workers / s.population
+        val ahead = max(Balance.JOBS_AHEAD * Balance.JOBS_FIRST / s.population, s.workers * Balance.JOBS_AHEAD_SHARE / 100)
+        hands = ahead + s.workers + moving.toInt() + s.commutersIn + nextDoor() - s.jobs - coming
+    }
+
+    /** The neighbours' people out of work who could still get here to work, over the links there are. */
+    private fun nextDoor(): Int {
+        if (neighbourSpare.all { it == null }) return 0
+        val links = links()
+        return (0 until 4).sumOf { edge ->
+            val room = links.filter { (i, _) -> edgeOf(i) == edge }.sumOf { it.second } - edgeOut[edge]
+            max(0, min(neighbourSpare[edge]?.idle ?: 0, room) - edgeIn[edge])
+        }
+    }
+
+    /** Whether [t] in place of [b] would have more jobs than the town has people for: works and farms only. */
+    private fun shortHanded(t: BuildingType, b: Building?): Boolean =
+        (t.zone == Zone.INDUSTRIAL || t.zone == Zone.FARMLAND) && t.capacity - (b?.type?.capacity ?: 0) > hands
 
     /** What's holding the town back, worst first, worked out each week. */
     var advice: List<Advice> = emptyList()
@@ -8744,9 +8811,16 @@ class City(
             Zone.OFFICE to s.officeDemand, Zone.FARMLAND to s.farmDemand,
         )
         for ((zone, demand) in wanted) {
-            // A zone that's grown this month isn't stuck, and one that hasn't come in yet isn't asked for.
-            if (demand < Balance.ADVICE_DEMAND || grown[zone.toInt()] > 0 || !allowsZone(zone)) continue
-            stuck(zone)?.let { out += it }
+            // One that hasn't come in yet isn't asked for, and a zone that's grown this month isn't stuck.
+            if (demand < Balance.ADVICE_DEMAND || !allowsZone(zone)) continue
+            val stuck = if (grown[zone.toInt()] > 0) null else stuck(zone)
+            val short = (zone == Zone.INDUSTRIAL || zone == Zone.FARMLAND) && hands < Balance.ADVICE_HANDS
+            // Works held to the workers there are still go up now and then, so that's told of even while some do.
+            val held = if (short && stuck?.kind in OF_NO_USE) fewWorkers(zone) else stuck
+            // It says to zone more homes, so it's said once for all the zones, and only while homes are wanted.
+            if (held != null && (held.kind != AdviceKind.FEW_WORKERS || s.residentialDemand > 0 && out.none { it.kind == AdviceKind.FEW_WORKERS })) out += held
+            // A lot of brownfield is told of even while some of the zone grows, but not where nobody could work on it.
+            if (!short && held?.kind != AdviceKind.BROWNFIELD) fouled(zone)?.let { out += it }
         }
         grown.fill(0)
         // Work short of staff because its workers can't get there.
@@ -8802,6 +8876,26 @@ class City(
         return Advice(AdviceKind.entries[worst], zone, where[worst] % map.width, where[worst] / map.width)
     }
 
+    /** Advice that there's nobody to work in more of [zone], pointing at its first empty lot. */
+    private fun fewWorkers(zone: Byte): Advice {
+        val i = zoneLots(zone).firstOrNull { map.building[it] == 0 } ?: return Advice(AdviceKind.FEW_WORKERS, zone)
+        return Advice(AdviceKind.FEW_WORKERS, zone, i % map.width, i / map.width)
+    }
+
+    /** Advice to clean up [zone] where enough of its lots lie empty on brownfield, pointing at the first of them. */
+    private fun fouled(zone: Byte): Advice? {
+        val lots = zoneLots(zone)
+        var count = 0
+        var first = -1
+        for (i in lots) {
+            if (map.brownfield[i].toInt() == 0 || map.building[i] != 0) continue
+            if (first < 0) first = i
+            count++
+        }
+        if (count < Balance.ADVICE_FOULED_LOTS || count * 100 < lots.size * Balance.ADVICE_FOULED) return null
+        return Advice(AdviceKind.BROWNFIELD, zone, first % map.width, first / map.width)
+    }
+
     /**
      * Why the zoned lot at tile [i] can't grow, or null if it can or isn't a
      * lot that grows just now: [AdviceKind.ZONE_MORE] for one as built up as
@@ -8818,10 +8912,12 @@ class City(
     /**
      * Why nothing can go up next on lot [i] of [zone] in place of [b], or null
      * if something can: [AdviceKind.ZONE_MORE] when it's as built up as its
-     * density and the year allow.
+     * density and the year allow, or a tower's wanted and has no block to go on.
      */
     private fun whyNot(b: Building?, i: Int, zone: Byte): AdviceKind? {
         if (!nearRoad[i]) return AdviceKind.NO_ROAD
+        val fouled = map.brownfield[i].toInt() != 0
+        if (b == null && fouled) return AdviceKind.BROWNFIELD
         if (b != null && (b.understaffed >= Balance.STAFF_MONTHS || b.shrunkShort)) return when (staffShort(b)) {
             StaffShort.UNREACHED -> AdviceKind.UNREACHED
             StaffShort.WORKERS -> AdviceKind.FEW_WORKERS
@@ -8835,15 +8931,36 @@ class City(
         // The easiest it could be: the first that the lot's density allows.
         val height = heightAt(i)
         val t = rung.firstOrNull { Density.rank(it.density) <= Density.rank(height) && (it.density == Density.RURAL) == (height == Density.RURAL) } ?: return AdviceKind.ZONE_MORE
+        // A tower that's wanted there, on land dear enough for it.
+        val tower = t.density == Density.TOWER && attraction(i, zone) >= appealNeeded(t) && (map.landValue[i].toInt() and 0xff) >= t.value
         return when {
+            fouled -> AdviceKind.BROWNFIELD
             t.needsPower && !map.powered[i] -> AdviceKind.NO_POWER
-            t.needsWater && !map.watered[i] -> AdviceKind.NO_WATER
+            t.needsWater && !map.watered[i] -> if (outOfPressure(b, i)) AdviceKind.NO_PRESSURE else AdviceKind.NO_WATER
             t.needsSewer && !map.sewered[i] -> AdviceKind.NO_SEWER
+            shortHanded(t, b) -> AdviceKind.FEW_WORKERS
             zone != Zone.RESIDENTIAL && zone != Zone.MIXED && skillsShort(t) -> AdviceKind.NO_STAFF
+            // Ladders wouldn't help where its block can't be put together.
+            tower && t.large && assemblyAt(t, i, b) < 0 -> AdviceKind.ZONE_MORE
+            tower && (map.ladderCover[i].toInt() and 0xff) < Balance.TOWER_LADDER -> AdviceKind.NO_LADDERS
             // Homes short of appeal where there's far less to do nearby than people expect.
             zone == Zone.RESIDENTIAL && leisureAt(i) + Balance.ADVICE_LEISURE < leisureExpected() -> AdviceKind.LEISURE
             else -> AdviceKind.UNAPPEALING
         }
+    }
+
+    /** Whether the only mains near lot [i], and [b] on it, are too far along for the water to reach. */
+    private fun outOfPressure(b: Building?, i: Int): Boolean {
+        if (tooFar.isEmpty()) return false
+        val r = Balance.PIPE_REACH
+        val x = b?.x ?: (i % map.width)
+        val y = b?.y ?: (i / map.width)
+        var far = false
+        var other = false
+        forRect(x - r, y - r, x + (b?.type?.width ?: 1) - 1 + r, y + (b?.type?.height ?: 1) - 1 + r) { j ->
+            if (map.waterPipe[j].toInt() != 0) if (tooFar[j]) far = true else other = true
+        }
+        return far && !other
     }
 
     /** What a zone does this month: shrink by [standing] if what stands is already too much, else grow by [coming], or not at all. */
@@ -10219,6 +10336,7 @@ class City(
                 // Worked out again on the first day only if the saved town would have, from the load it had.
                 c.networksDirty = savedDirty
                 c.updatePathways()
+                c.countHands()
                 c.updateAdvice()
             } else {
                 // Before ageing nothing kept its age: count everything as laid half the town's life ago.
@@ -10242,6 +10360,7 @@ class City(
             // Before the cover was saved, a loaded town had none till the month turned.
             if (version < 18) c.updateServices()
             c.updateLeisure()
+            c.countHands()
             if (version < 14) {
                 // Before lines: the stops the depots and garages served, made into lines.
                 c.autoLines()
@@ -10278,6 +10397,9 @@ class City(
 
         /** How far pollution spreads, in tiles. */
         const val POLLUTION_REACH = 5
+
+        /** What's wrong with a zone of works that putting right wouldn't help while there's nobody to work there. */
+        private val OF_NO_USE = setOf(null, AdviceKind.ZONE_MORE, AdviceKind.UNAPPEALING, AdviceKind.NO_STAFF, AdviceKind.BROWNFIELD)
 
         private val DX = intArrayOf(0, 1, 0, -1)
         private val DY = intArrayOf(-1, 0, 1, 0)

@@ -12,7 +12,7 @@ Under **Utilities**, **Water**:
 - **Water main** carries it to buildings within three tiles.
 - **Water tower** gives the water its push again.
 
-Water reaches 30 tiles along the mains from a source. A water tower near a main starts the count again, so a big town needs towers. A building on a main the water doesn't reach has no water.
+Water reaches 30 tiles along the mains from a source. A water tower near a main starts the count again, so a big town needs towers. A building on a main the water doesn't reach has no water, and **Inspect** and the advice line say to build a water tower when that keeps a lot from growing.
 
 Mains water also gives the fire hydrants that make fire halls far better at putting fires out, and homes on mains and the sewer are healthier.
 

@@ -12,7 +12,7 @@ Sous **Réseaux**, **Eau** :
 - **Aqueduc** amène l'eau aux bâtiments à trois cases ou moins.
 - **Château d'eau** redonne de la pression à l'eau.
 
-L'eau se rend à 30 cases le long des conduites à partir d'une source. Un château d'eau près d'une conduite repart le compte à zéro, alors une grande ville a besoin de châteaux d'eau. Un bâtiment sur une conduite où l'eau ne se rend pas n'a pas d'eau.
+L'eau se rend à 30 cases le long des conduites à partir d'une source. Un château d'eau près d'une conduite repart le compte à zéro, alors une grande ville a besoin de châteaux d'eau. Un bâtiment sur une conduite où l'eau ne se rend pas n'a pas d'eau, et **Inspecter** et la ligne de conseils disent de construire un château d'eau quand ça empêche un lot de croître.
 
 L'aqueduc donne aussi les bornes d'incendie, qui rendent les casernes bien meilleures pour éteindre les incendies, et les logements raccordés à l'aqueduc et à l'égout sont en meilleure santé.
 

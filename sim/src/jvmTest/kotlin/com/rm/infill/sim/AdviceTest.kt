@@ -69,6 +69,49 @@ class AdviceTest {
         assertTrue((AdviceKind.ZONE_MORE to Zone.RESIDENTIAL) in c.kinds(), "${c.kinds()}")
     }
 
+    /** Works zoned along a street, with every lot in the first [fouled] columns brownfield. */
+    private fun worksOnBrownfield(fouled: Int): City {
+        val c = town()
+        val m = c.map
+        assertTrue(c.apply(Action.BuildRoad(Action.roadPath(m, 0, 20, 63, 20, true), RoadType.STREET)).ok)
+        assertTrue(c.apply(Action.PlaceZone(10, 21, 39, 22, Zone.INDUSTRIAL, Density.LOW)).ok)
+        for (y in 21..22) for (x in 10 until 10 + fouled) m.brownfield[m.index(x, y)] = 1
+        return c
+    }
+
+    @Test
+    fun aFouledLotSaysItsBrownfieldTillItsCleaned() {
+        val c = worksOnBrownfield(1)
+        c.months(1)
+        val i = c.map.index(10, 21)
+        assertEquals(AdviceKind.BROWNFIELD, c.whyNotAt(i))
+        assertTrue(c.apply(Action.Bulldoze(10, 21, 10, 21)).ok)
+        assertTrue(c.apply(Action.PlaceZone(10, 21, 10, 21, Zone.INDUSTRIAL, Density.LOW)).ok)
+        assertTrue(c.whyNotAt(i) != AdviceKind.BROWNFIELD)
+    }
+
+    @Test
+    fun aLotOfBrownfieldIsToldOfWhileTheRestCanGrow() {
+        val c = worksOnBrownfield(10)
+        c.months(1)
+        c.stats.industryDemand = 200
+        c.updateAdvice()
+        val m = c.map
+        assertTrue((0 until m.size).any { m.zone[it] == Zone.INDUSTRIAL && c.whyNotAt(it) == null }, "nothing can grow")
+        val a = c.advice.single { it.kind == AdviceKind.BROWNFIELD }
+        assertEquals(Zone.INDUSTRIAL, a.zone)
+        assertEquals(1, m.brownfield[m.index(a.x, a.y)].toInt())
+    }
+
+    @Test
+    fun aFewFouledLotsArentToldOf() {
+        val c = worksOnBrownfield(5)
+        c.months(1)
+        c.stats.industryDemand = 200
+        c.updateAdvice()
+        assertTrue(c.advice.none { it.kind == AdviceKind.BROWNFIELD }, "${c.kinds()}")
+    }
+
     @Test
     fun inDebt() {
         val c = town()

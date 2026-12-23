@@ -40,7 +40,7 @@ Chaque type de bâtiment a une échelle, et un lot la monte un échelon à la fo
 - l'électricité, l'aqueduc et l'égout dont il a besoin,
 - et pour les commerces, les bureaux et les usines, assez de travailleurs ayant la scolarité voulue.
 
-Le premier échelon de chaque échelle ne demande rien d'autre que la route. La plupart des deuxièmes échelons veulent l'électricité, le suivant l'aqueduc, et à partir de la densité moyenne, l'égout aussi. Les tours ont aussi besoin d'une caserne avec une grande échelle à portée pour les incendies.
+Le premier échelon de chaque échelle ne demande rien d'autre que la route. La plupart des deuxièmes échelons veulent l'électricité, le suivant l'aqueduc, et à partir de la densité moyenne, l'égout aussi. Les tours ont aussi besoin d'une caserne avec une grande échelle à portée pour les incendies, et **Inspecter** et la ligne de conseils le disent quand c'est tout ce qu'une tour attend.
 
 Les nouveaux bâtiments prennent du temps à construire, plus pour les gros, et deux fois plus par temps de gel. Un bâtiment doit rester debout au moins une demi-année avant d'être démoli pour quelque chose de plus gros, et ses occupants déménagent pendant la construction du nouveau. Les gros bâtiments prennent les lots voisins.
 
@@ -50,7 +50,7 @@ Un lot dont le bâtiment tombe, brûle ou est démoli reste dégagé une semaine
 
 ## Personnel
 
-Les commerces, les bureaux, les usines et les fermes ont pour personnel les travailleurs qui s'y rendent chaque mois. Les travailleurs prennent d'abord les emplois les plus proches, alors le travail loin des logements, coupé d'eux ou derrière les bouchons en reçoit moins. Un bâtiment produit et vend selon la part de son personnel qu'il a, et paie la moitié de ses taxes quel que soit son personnel et le reste selon son personnel. Un bâtiment à moins de 40 % de son personnel six mois de suite cesse de se développer et peut descendre d'un échelon. Un bâtiment descendu ainsi ne se développe plus avant d'avoir 40 % de son personnel pendant un mois. Le travail ne s'élève pas là où aucun travailleur ne pouvait arriver en une heure et demie ce mois-là, par aucun moyen ; dès qu'une route, un pont ou une ligne le leur permet, il peut s'y développer le mois suivant. **Inspecter** montre le personnel d'un bâtiment et pourquoi il en manque : les travailleurs ne peuvent pas s'y rendre, la ville n'a pas assez de travailleurs, ou pas assez ayant la scolarité voulue.
+Les commerces, les bureaux, les usines et les fermes ont pour personnel les travailleurs qui s'y rendent chaque mois. Les travailleurs prennent d'abord les emplois les plus proches, alors le travail loin des logements, coupé d'eux ou derrière les bouchons en reçoit moins. Un bâtiment produit et vend selon la part de son personnel qu'il a, et paie la moitié de ses taxes quel que soit son personnel et le reste selon son personnel. Un bâtiment à moins de 40 % de son personnel six mois de suite cesse de se développer et peut descendre d'un échelon. Un bâtiment descendu ainsi ne se développe plus avant d'avoir 40 % de son personnel pendant un mois. Le travail ne s'élève pas là où aucun travailleur ne pouvait arriver en une heure et demie ce mois-là, par aucun moyen ; dès qu'une route, un pont ou une ligne le leur permet, il peut s'y développer le mois suivant. À partir de 10 000 habitants, les usines et les fermes ne s'élèvent que si la ville a des travailleurs pour elles, ou pas trop d'emplois déjà libres, car les emplois libres attirent des gens. Sinon, et si des logements sont en demande, la ligne de conseils dit de zoner plus de logements. **Inspecter** montre le personnel d'un bâtiment et pourquoi il en manque : les travailleurs ne peuvent pas s'y rendre, la ville n'a pas assez de travailleurs, ou pas assez ayant la scolarité voulue.
 
 ## Attrait
 
@@ -72,7 +72,7 @@ Les barres de demande dans la barre montrent ce que la ville veut, recalculé ch
 - Les usines sont demandées pour le marché extérieur, qui grandit avec la ville et les années, et monte et descend avec l'économie. Une route jusqu'au bord, une gare de triage, un terminal de fret et un port l'agrandissent tous. Les usines sont aussi demandées pour les marchandises que la ville importe et qu'elle pourrait fabriquer.
 - Les bureaux, une fois arrivés, sont de plus en plus demandés à mesure que la ville grandit et que les années passent.
 - Les fermes sont demandées pour la nourriture et le bois, et pour le marché.
-- Le zonage mixte puise dans la demande des logements et des commerces quand les deux sont demandés.
+- Le zonage mixte puise dans la demande des logements et des commerces quand les deux sont demandés. Il ne diminue que quand il y a trop des deux.
 
 Des taxes plus basses rendent chaque zone plus demandée, et des taxes plus hautes, moins. Quand il y en a plus que ce que la ville veut, les bâtiments les moins attrayants descendent d'un échelon, et les logements vides en premier.
 
@@ -86,7 +86,7 @@ Zoner par-dessus un bâtiment avec une autre zone le laisse debout, marqué comm
 
 Démolir coûte 15 $ la case, plus ce qui est dû aux propriétaires : plus pour les logements et les entreprises sur un terrain cher, le quart pour les logements vides, et le double pour les bâtiments patrimoniaux. Les gens qui y vivent déménagent dans des logements vides, et ceux qui restent quittent la ville. Les emplois sont perdus, et les voisins sont mécontents pendant un certain temps, ce qui rebute les logements à proximité.
 
-À partir de 1960, les usines et les mines qui ferment laissent une friche industrielle, et rien n'y pousse tant qu'elle n'est pas décontaminée. Démolissez-la pour la décontaminer.
+À partir de 1960, les usines et les mines qui ferment laissent une friche industrielle, et rien n'y pousse tant qu'elle n'est pas décontaminée. Démolissez-la pour la décontaminer, à 150 $ la case, puis zonez-la de nouveau. Quand le quart des lots d'une zone en demande est vide sur une friche, la ligne de conseils le dit et en montre un.
 
 ## Remblayer et creuser
 
