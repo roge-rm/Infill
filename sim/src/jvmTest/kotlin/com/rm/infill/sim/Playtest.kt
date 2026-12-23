@@ -67,6 +67,7 @@ class Playtest {
         var slowest = 0L
         var events = 0
         var news = 0
+        val closures = Closures(c)
         p.start()
         val end = c.year + years
         var lastYear = c.year
@@ -76,10 +77,12 @@ class Playtest {
                 val t0 = System.nanoTime()
                 c.tick()
                 val took = System.nanoTime() - t0
+                closures.day()
                 simNanos += took
                 slowest = max(slowest, took)
             }
             p.week()
+            closures.day()
             c.takeEvents { e ->
                 events++
                 if (e.kind in NOTED) news++
@@ -100,6 +103,7 @@ class Playtest {
             }
         }
         csv.close()
+        closures.write(File(dir, "$name-closures.txt"))
         log.close()
         pace.close()
     }
@@ -196,6 +200,9 @@ class Player(private val c: City, private val withRail: Boolean, private val not
                 }
             }
         }
+        cleanUp()
+        emptyShops()
+        if (weeks % 8 == 0) ladders()
         if (!powerUp && (s.population > 0 || c.funds > 8000)) power()
         if (AdviceKind.POWER_SHORT in kinds || AdviceKind.NO_POWER in kinds) power()
         val next = c.era.next
@@ -392,7 +399,7 @@ class Player(private val c: City, private val withRail: Boolean, private val not
         }
         // No land left: build up, or take in farmland near the town.
         if (afford(3000)) {
-            if (upzone(zone) || takeFarm(zone)) lastZoned[zone] = weeks
+            if (upzone(zone) || zone == Zone.RESIDENTIAL && upzone(Zone.MIXED) || takeFarm(zone)) lastZoned[zone] = weeks
         }
     }
 
@@ -609,8 +616,215 @@ class Player(private val c: City, private val withRail: Boolean, private val not
         if (s.waterUsed > 0 && (s.waterShort > 0 || s.waterUsed * 10 > s.waterSupply * 9) && weeks % 8 == 4) {
             if (!byWater(BuildingType.PUMPING_STATION, Pipe.WATER) && !place(BuildingType.WELL_FIELD, utility = true) && c.stats.waterShort > 0) clearFor(BuildingType.WELL_FIELD)
         }
-        // Towers so the pressure reaches every block, as the water map shows.
-        cover(listOf(BuildingType.PUMPING_STATION, BuildingType.WELL_FIELD, BuildingType.WATER_TOWER), Balance.PRESSURE_REACH - 6, BuildingType.WATER_TOWER)
+        dryBlocks()
+    }
+
+    /**
+     * Mains, and sewers once there are some, under the streets round blocks
+     * that have none, homes first and a few blocks a month. Blocks with mains
+     * all round and still no water are too far along them for the pressure, as
+     * the water map shows, so they get a water tower, one at a time.
+     */
+    private fun dryBlocks() {
+        val dry = ArrayList<Pair<Int, Int>>()
+        for (i in 1 until n - 1) for (j in 1 until n - 1) {
+            if (use[i][j] == Use.ZONE && zoneOf[i][j] != Zone.FARMLAND && lots(i, j).any { m.building[it] != 0 && m.zone[it] != Zone.NONE && (!m.watered[it] || sewerUp && !m.sewered[it]) }) dry += i to j
+        }
+        dry.sortBy { (i, j) -> (if (homes(i, j)) 0 else 1000) + abs(i - centre) + abs(j - centre) }
+        var laid = 0
+        for ((i, j) in dry) {
+            if (laid == MAINS_A_MONTH) break
+            val streets = streets(i, j)
+            val water = streets.count { m.waterPipe[it].toInt() == 0 }
+            val sewer = if (sewerUp) streets.count { m.sewerPipe[it].toInt() == 0 } else 0
+            if (water + sewer == 0) continue
+            if (!afford(water.toLong() * Pipe.WATER.price + sewer.toLong() * Pipe.SEWER.price, 4000)) break
+            lay(streets, m.waterPipe) { Action.BuildPipe(it, Pipe.WATER) }
+            if (sewerUp) lay(streets, m.sewerPipe) { Action.BuildPipe(it, Pipe.SEWER) }
+            // Some streets can't take a pipe, a bridge for one.
+            val left = streets.count { m.waterPipe[it].toInt() == 0 } + if (sewerUp) streets.count { m.sewerPipe[it].toInt() == 0 } else 0
+            if (left < water + sewer) laid++
+        }
+        val far = dry.filter { (i, j) -> lots(i, j).count { m.building[it] != 0 && m.zone[it] != Zone.NONE && !m.watered[it] } >= DRY_LOTS }
+        dryFor.keys.retainAll(far.toSet())
+        for (at in far) dryFor[at] = (dryFor[at] ?: 0) + 1
+        // Not while it's the sources that are short, nor for a burst main that's soon mended.
+        if (laid > 0 || c.stats.waterShort > 0) return
+        for ((i, j) in far) if ((dryFor[i to j] ?: 0) >= DRY_MONTHS && weeks >= (towerFailed[i to j] ?: 0)) {
+            if (waterTower(i, j)) {
+                // Time to see what it does.
+                dryFor.clear()
+                return
+            }
+            towerFailed[i to j] = weeks + 52
+        }
+    }
+
+    /** How many looks in a row each block has been short of water. */
+    private val dryFor = HashMap<Pair<Int, Int>, Int>()
+
+    /** Blocks no water tower could be found a place for, and the week to try again. */
+    private val towerFailed = HashMap<Pair<Int, Int>, Int>()
+
+    /** A water tower as near block (i, j) as the water gets, on a free lot or in place of a small home. */
+    private fun waterTower(i: Int, j: Int): Boolean {
+        val cx = i * S + S / 2
+        val cy = j * S + S / 2
+        val r = Balance.PIPE_REACH
+        val towers = c.allBuildings.filter { it.type == BuildingType.WATER_TOWER }
+        fun wetHere(x: Int, y: Int): Boolean {
+            var pipe = false
+            var wet = false
+            for (ty in y - r..y + r) for (tx in x - r..x + r) if (m.inside(tx, ty)) {
+                val k = m.index(tx, ty)
+                if (m.waterPipe[k].toInt() != 0) pipe = true
+                if (m.watered[k]) wet = true
+            }
+            return pipe && wet && towers.none { abs(it.x - x) + abs(it.y - y) < TOWERS_APART }
+        }
+        val spots = (0 until m.size).filter { abs(it % m.width - cx) + abs(it / m.width - cy) <= Balance.PRESSURE_REACH && wetHere(it % m.width, it / m.width) }
+            .sortedBy { abs(it % m.width - cx) + abs(it / m.width - cy) }
+        val price = c.plan(Action.PlaceBuilding(BuildingType.WATER_TOWER, 0, 0)).cost
+        if (!afford(price, 4000)) return false
+        for (k in spots) if (act("water tower", Action.PlaceBuilding(BuildingType.WATER_TOWER, k % m.width, k / m.width))) return true
+        for (k in spots) {
+            val b = c.buildingAt(k % m.width, k / m.width) ?: continue
+            if (b.type.zone != Zone.RESIDENTIAL || b.type.width * b.type.height > 1 || b.underway > 0) continue
+            val clear = Action.Bulldoze(b.x, b.y, b.x, b.y)
+            if (!afford(c.plan(clear).cost + price, 4000) || !act("clearing for a water tower", clear)) continue
+            return act("water tower", Action.PlaceBuilding(BuildingType.WATER_TOWER, b.x, b.y))
+        }
+        return false
+    }
+
+    /** The tiles inside block (i, j). */
+    private fun lots(i: Int, j: Int): List<Int> {
+        val out = ArrayList<Int>()
+        for (y in j * S + 1 until j * S + S) for (x in i * S + 1 until i * S + S) out += m.index(x, y)
+        return out
+    }
+
+    /** The street tiles round block (i, j). */
+    private fun streets(i: Int, j: Int): IntArray {
+        val x0 = i * S
+        val y0 = j * S
+        return listOf(side(x0, y0, x0 + S, y0), side(x0, y0 + S, x0 + S, y0 + S), side(x0, y0, x0, y0 + S), side(x0 + S, y0, x0 + S, y0 + S))
+            .flatMap { it.toList() }.distinct().filter { m.road[it] != Road.NONE }.toIntArray()
+    }
+
+    private fun homes(i: Int, j: Int) = zoneOf[i][j] == Zone.RESIDENTIAL || zoneOf[i][j] == Zone.MIXED
+
+    // ---- land gone to waste ----
+
+    /** Money to spare for putting land right: more coming in than going out, and a month's upkeep left in the bank. */
+    private fun spare(cost: Long) = c.stats.income >= c.stats.upkeep && afford(cost, max(15_000L, c.stats.upkeep))
+
+    /** Bulldozes the empty brownfield in the worst block and zones it again as it was, a block a month. */
+    private fun cleanUp() {
+        val fouled = (0 until m.size).filter { m.brownfield[it].toInt() != 0 && m.building[it] == 0 && m.zone[it] != Zone.NONE }
+        val block = fouled.groupBy { it % m.width / S to it / m.width / S }.maxByOrNull { it.value.size } ?: return
+        var done = 0
+        for (i in block.value) {
+            val x = i % m.width
+            val y = i / m.width
+            val clear = Action.Bulldoze(x, y, x, y)
+            if (!spare(c.plan(clear).cost + Prices.ZONE)) break
+            val zone = m.zone[i]
+            val density = m.density[i]
+            if (!act("brownfield cleaned", clear)) continue
+            // Bulldozing takes the zoning with it.
+            act("brownfield zoned again", Action.PlaceZone(x, y, x, y, zone, density))
+            done++
+        }
+        cleaned += done
+    }
+
+    private var cleaned = 0
+
+    /** The week each block of shops was first seen mostly empty. */
+    private val emptySince = HashMap<Pair<Int, Int>, Int>()
+
+    /**
+     * Rezones a block of shops that's stood mostly empty for [EMPTY_WEEKS]
+     * while no more shops are wanted, the emptiest first and one a quarter:
+     * homes over shops where a few shops are still wanted, else homes.
+     */
+    private fun emptyShops() {
+        if (weeks % 12 != 0) return
+        val s = c.stats
+        var best: Pair<Int, Int>? = null
+        var most = 0
+        for (i in 1 until n - 1) for (j in 1 until n - 1) {
+            val at = i to j
+            val shops = if (use[i][j] == Use.ZONE && zoneOf[i][j] == Zone.COMMERCIAL) lots(i, j).filter { m.zone[it] == Zone.COMMERCIAL } else emptyList()
+            val empty = shops.count { m.building[it] == 0 }
+            if (shops.isEmpty() || empty * 100 < shops.size * MOSTLY_EMPTY) {
+                emptySince.remove(at)
+                continue
+            }
+            val since = emptySince.getOrPut(at) { weeks }
+            if (weeks - since >= EMPTY_WEEKS && empty > most) {
+                best = at
+                most = empty
+            }
+        }
+        val (i, j) = best ?: return
+        if (s.commercialDemand >= SHOPS_WANTED || s.residentialDemand < Balance.ADVICE_DEMAND) return
+        val zone = if (c.allowsZone(Zone.MIXED) && s.commercialDemand > 0) Zone.MIXED else Zone.RESIDENTIAL
+        val d = maxOf(density(zone, i, j), densityOf[i][j])
+        val a = Action.PlaceZone(i * S + 1, j * S + 1, i * S + S - 1, j * S + S - 1, zone, d)
+        if (!spare(c.plan(a).cost) || !act("shops to $zone", a)) return
+        zoneOf[i][j] = zone
+        densityOf[i][j] = d
+        emptySince.remove(i to j)
+        note("empty shop block $i,$j rezoned $zone, $most lots empty")
+    }
+
+    /** Blocks a ladder company's been tried for, and the week to look again. */
+    private val ladderTried = HashMap<Pair<Int, Int>, Int>()
+
+    /**
+     * A ladder company by the block with the most lots zoned for towers that
+     * have one next, on land dear enough for it, and no ladders in reach, as
+     * the ladders and land value maps show. Kept to a small share of the income.
+     */
+    private fun ladders() {
+        val type = BuildingType.LADDER_COMPANY
+        if (!c.allows(type) || (count(type) + 1) * Balance.LADDER_UPKEEP * 100 > c.stats.income * LADDER_SHARE) return
+        val waiting = HashMap<Pair<Int, Int>, Int>()
+        for (i in 0 until m.size) {
+            if (m.density[i] != Density.TOWER || (m.ladderCover[i].toInt() and 0xff) >= Balance.TOWER_LADDER) continue
+            val b = c.buildingAt(i % m.width, i / m.width) ?: continue
+            if (b.type.zone != m.zone[i]) continue
+            val tower = b.type.next.firstOrNull { it.density == Density.TOWER && it.year <= c.year } ?: continue
+            if ((m.landValue[i].toInt() and 0xff) < tower.value) continue
+            val at = i % m.width / S to i / m.width / S
+            if (weeks >= (ladderTried[at] ?: 0)) waiting[at] = (waiting[at] ?: 0) + 1
+        }
+        val (at, lots) = waiting.maxByOrNull { it.value } ?: return
+        if (lots < 4 || !spare(c.plan(Action.PlaceBuilding(type, 0, 0)).cost)) return
+        ladderTried[at] = weeks + 260
+        val cx = at.first * S + S / 2
+        val cy = at.second * S + S / 2
+        val there = c.allBuildings.filter { it.type == type }
+        val spots = (0 until m.size).filter { i ->
+            val x = i % m.width
+            val y = i / m.width
+            abs(x - cx) + abs(y - cy) <= Balance.FIRE_REACH && m.brownfield[i].toInt() == 0 && byStreet(type, x, y) && there.none { abs(it.x - x) + abs(it.y - y) < S }
+        }.sortedBy { abs(it % m.width - cx) + abs(it / m.width - cy) }
+        for (i in spots) if (act("ladder company", Action.PlaceBuilding(type, i % m.width, i / m.width))) {
+            note("ladder company at ${i % m.width},${i / m.width} for $lots lots zoned for towers")
+            return
+        }
+        // Nowhere near it: in a civic block, if there's one close by.
+        if (place(type, near = at)) note("ladder company in a civic block near ${at.first},${at.second}")
+    }
+
+    /** Whether a [type] at (x, y) would have a street along one side. */
+    private fun byStreet(type: BuildingType, x: Int, y: Int): Boolean {
+        fun street(tx: Int, ty: Int) = m.inside(tx, ty) && m.road[m.index(tx, ty)] != Road.NONE
+        return (0 until type.width).any { street(x + it, y - 1) || street(x + it, y + type.height) } ||
+            (0 until type.height).any { street(x - 1, y + it) || street(x + type.width, y + it) }
     }
 
     private fun sewer() {
@@ -622,7 +836,8 @@ class Player(private val c: City, private val withRail: Boolean, private val not
             for (s in segments) c.apply(Action.BuildPipe(s, Pipe.SEWER))
             val works = if (c.allows(BuildingType.SEWAGE_WORKS)) BuildingType.SEWAGE_WORKS else BuildingType.OUTFALL
             if (!byWater(works, Pipe.SEWER) && works != BuildingType.OUTFALL) byWater(BuildingType.OUTFALL, Pipe.SEWER)
-        } else if (AdviceKind.NO_SEWER in c.advice.map { it.kind } && weeks % 26 == 0) {
+        } else if ((AdviceKind.NO_SEWER in c.advice.map { it.kind } || c.stats.onSewer == 0) && weeks % 26 == 0) {
+            // Nobody on it: there wasn't the money for the outfall when the pipes went in.
             val works = if (c.allows(BuildingType.TREATMENT_PLANT)) BuildingType.TREATMENT_PLANT else BuildingType.SEWAGE_WORKS
             if (!byWater(works, Pipe.SEWER)) byWater(BuildingType.OUTFALL, Pipe.SEWER)
         }
@@ -713,7 +928,7 @@ class Player(private val c: City, private val withRail: Boolean, private val not
         var best = Int.MAX_VALUE
         for (i in 1 until n - 1) for (j in 1 until n - 1) {
             if (use[i][j] != Use.ZONE || zoneOf[i][j] == Zone.FARMLAND) continue
-            if (homesOnly && zoneOf[i][j] != Zone.RESIDENTIAL) continue
+            if (homesOnly && !homes(i, j)) continue
             val x = i * S + S / 2
             val y = j * S + S / 2
             if (have.any { (hx, hy) -> abs(hx - x) + abs(hy - y) <= reach }) continue
@@ -967,7 +1182,11 @@ class Player(private val c: City, private val withRail: Boolean, private val not
         // Only with power to spare as things stand, and enough left without this one.
         val short = c.advice.any { it.kind == AdviceKind.POWER_SHORT || it.kind == AdviceKind.NO_POWER }
         // The town's figures are in kilowatts, a station's in watts.
-        val spare = c.stats.powerCapacity - firm(dirtiest.type) / 1000
+        // By what they make today and by what can be counted on, as wind and sun come and go and old stations make less.
+        val sure = c.allBuildings.filter { it.id != dirtiest.id }
+            .filter { it.underway == 0 && it.outage == 0 && it.type.root != BuildingType.BATTERY && Generation.capacity(it.type) > 0 }
+            .sumOf { firm(it.type) } / 1000
+        val spare = minOf(c.stats.powerCapacity.toLong() - Generation.capacity(dirtiest.type) / 1000, sure)
         if (!short && spare >= demand * SPARE / 100) {
             val cost = c.plan(Action.Bulldoze(dirtiest.x, dirtiest.y, dirtiest.x, dirtiest.y)).cost
             if (afford(cost, 20_000) && act("retire ${dirtiest.type.name}", Action.Bulldoze(dirtiest.x, dirtiest.y, dirtiest.x, dirtiest.y))) {
@@ -1018,10 +1237,12 @@ class Player(private val c: City, private val withRail: Boolean, private val not
         )) {
             if (demand < floor || weeks - (lastZoned[zone] ?: -99) < 13) continue
             // Not while the advice says what's wrong is something the player has to build.
-            val fixable = c.advice.any { it.zone == zone && it.kind in listOf(AdviceKind.NO_POWER, AdviceKind.NO_WATER, AdviceKind.NO_SEWER, AdviceKind.NO_ROAD) }
+            val fixable = c.advice.any { it.zone == zone && it.kind in listOf(AdviceKind.NO_POWER, AdviceKind.NO_WATER, AdviceKind.NO_SEWER, AdviceKind.NO_ROAD, AdviceKind.BROWNFIELD, AdviceKind.NO_PRESSURE, AdviceKind.NO_LADDERS) }
             if (fixable) continue
             // Businesses short of staff need more homes for their workers first.
-            if (zone != Zone.RESIDENTIAL && c.advice.any { it.zone == zone && it.kind == AdviceKind.NO_STAFF }) continue
+            if (zone != Zone.RESIDENTIAL && c.advice.any { it.zone == zone && (it.kind == AdviceKind.NO_STAFF || it.kind == AdviceKind.FEW_WORKERS) }) continue
+            // The advice says it once, and not at all while homes aren't wanted.
+            if ((zone == Zone.INDUSTRIAL || zone == Zone.FARMLAND) && c.hands < Balance.ADVICE_HANDS) continue
             zoneMore(zone)
         }
     }
@@ -1144,6 +1365,9 @@ class Player(private val c: City, private val withRail: Boolean, private val not
             s.transitUpkeep, s.repairCost, s.environmentUpkeep, s.civicUpkeep, s.ordinanceCost, s.landBuilt, "\"${c.concerns.joinToString(" ")}\"", c.petitions.size, c.grant?.kind ?: "",
             c.allBuildings.filter { it.type.parkRide }.sumOf { c.parkedAt(it) }, c.allBuildings.filter { it.type.parkRide }.sumOf { c.spacesAt(it) }, s.greenTrips,
             *Mode.entries.map { s.byMode[it.ordinal] }.toTypedArray(),
+            blocks[Zone.MIXED.toInt()], (0 until m.size).count { m.brownfield[it].toInt() != 0 && m.building[it] == 0 && m.zone[it] != Zone.NONE }, cleaned,
+            c.allBuildings.count { it.people != null && !m.watered[m.index(it.x, it.y)] }, count(BuildingType.WATER_TOWER), count(BuildingType.LADDER_COMPANY),
+            s.idle, s.vacant, c.hands, (0 until m.size).count { m.zone[it] == Zone.MIXED }, (0 until m.size).count { m.zone[it] == Zone.MIXED && m.building[it] != 0 },
         ).joinToString(",")
     }
 
@@ -1163,8 +1387,19 @@ class Player(private val c: City, private val withRail: Boolean, private val not
         const val FIRM_RENEWABLE = 30
         const val SPARE = 125
         const val LOW_TAX = 4
+        const val MAINS_A_MONTH = 4
+        const val TOWERS_APART = 10
+        /** Dry lots in a block, and looks in a row, before it gets a water tower. */
+        const val DRY_LOTS = 3
+        const val DRY_MONTHS = 3
+        /** Shops this many weeks at least this percent empty are rezoned, unless this many shop jobs are wanted. */
+        const val EMPTY_WEEKS = 156
+        const val MOSTLY_EMPTY = 50
+        const val SHOPS_WANTED = 120
+        /** Percent of the income ladder companies may take. */
+        const val LADDER_SHARE = 3
         const val HEADER = "year,era,population,shopJobs,industryJobs,farmJobs,officeJobs,workers,funds,income,upkeep," +
             "demandR,demandC,demandI,demandF,demandO,tax,emptyHomes,health,onMains,onSewer,powered,blocksR,blocksC,blocksI,blocksF,blocksO,buildings,leisure,homeCrime,laws,advice,goals,approval,worst,pricedOut,rough,sheltered,drought,births,deaths,inHomes,inShops,inWorks,inOffices,inFares,inTrade,upRoads,upWater,upPower,upSafety,upParks,upSchoolHealth,upTransit,upRepairs,upEnv,upCivic,upLaws,landBuilt,concerns,petitions,grant,parked,spaces,greenTrips," +
-            "byWalk,byCar,byBus,byTrolley,byTram,bySubway,byTrain,byBike,byFerry"
+            "byWalk,byCar,byBus,byTrolley,byTram,bySubway,byTrain,byBike,byFerry,blocksM,brownfield,cleaned,dryHomes,waterTowers,ladders,idle,vacant,hands,mixedTiles,mixedBuilt"
     }
 }

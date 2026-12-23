@@ -54,6 +54,15 @@ enum class AdviceKind {
 
     /** People think poorly of how the town's run; [Advice.concern] is what they mind most. */
     UNHAPPY,
+
+    /** A zone is wanted, and closed works, a spill or the like have fouled the land many of its lots are on. */
+    BROWNFIELD,
+
+    /** There are mains by the lots, too far along them from the pumps for the water to reach: a water tower's wanted. */
+    NO_PRESSURE,
+
+    /** All a tower's waiting for is ladders that reach it. */
+    NO_LADDERS,
 }
 
 /** Why a shop, works, office or farm is short of staff. */

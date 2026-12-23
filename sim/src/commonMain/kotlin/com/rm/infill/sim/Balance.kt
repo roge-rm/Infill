@@ -416,6 +416,14 @@ object Balance {
     const val STAFF_MONTHS = 6
     /** Percent of a shop, works, office or farm's tax it pays with no staff at all; the rest goes by its staffing. */
     const val STAFF_PAY = 50
+    /** From this many people on, works and farms only go up where the town has the workers for them. */
+    const val JOBS_FIRST = 10_000
+    /**
+     * How many jobs may go begging before no more works or farms go up, since open jobs bring people in: this many at
+     * JOBS_FIRST people, fewer the bigger the town, and never under this percent of its workers.
+     */
+    const val JOBS_AHEAD = 1500
+    const val JOBS_AHEAD_SHARE = 10
     /** Inspect gives the reason for a work building under this percent staffed. */
     const val STAFF_WARN = 60
 
@@ -652,6 +660,11 @@ object Balance {
     const val ADVICE_DEMAND = 20
     const val ADVICE_SAMPLE = 60
     const val ADVICE_GARBAGE = 80
+    /** Works and farms are told there's nobody to work in more of them with fewer hands to spare than this. */
+    const val ADVICE_HANDS = 50
+    /** A wanted zone is told of its brownfield when this percent of its lots lie empty on it, and at least this many. */
+    const val ADVICE_FOULED = 25
+    const val ADVICE_FOULED_LOTS = 12
     /** Dumps with room for this many months of the town's garbage have room enough. */
     const val ADVICE_DUMP_MONTHS = 6
 

@@ -28,6 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rm.infill.res.advice_brownfield
+import com.rm.infill.res.advice_no_ladders
+import com.rm.infill.res.advice_no_pressure
 import com.rm.infill.res.advice_overseen
 import com.rm.infill.res.advice_garbage_far
 import com.rm.infill.res.advice_flooding
@@ -111,6 +114,9 @@ internal fun adviceText(a: Advice): String {
         AdviceKind.NO_SEWER -> stringResource(Res.string.advice_no_sewer, zone)
         AdviceKind.NO_STAFF -> stringResource(Res.string.advice_no_staff, zone)
         AdviceKind.UNAPPEALING -> stringResource(Res.string.advice_unappealing, zone)
+        AdviceKind.BROWNFIELD -> stringResource(Res.string.advice_brownfield, zone)
+        AdviceKind.NO_PRESSURE -> stringResource(Res.string.advice_no_pressure, zone)
+        AdviceKind.NO_LADDERS -> stringResource(Res.string.advice_no_ladders, zone)
         AdviceKind.UNREACHED -> stringResource(Res.string.advice_unreached, zone)
         AdviceKind.FEW_WORKERS -> stringResource(Res.string.advice_few_workers, zone)
         AdviceKind.LEISURE -> stringResource(Res.string.advice_leisure, zone)
@@ -128,18 +134,21 @@ private fun zoneNoun(zone: Byte): StringResource? = when (zone) {
     Zone.INDUSTRIAL -> Res.string.advice_works
     Zone.OFFICE -> Res.string.advice_offices
     Zone.FARMLAND -> Res.string.advice_farms
+    Zone.MIXED -> Res.string.advice_mixed
     else -> null
 }
 
 internal fun adviceGlyph(kind: AdviceKind): Glyph = when (kind) {
     AdviceKind.DEBT, AdviceKind.OVERSEEN -> Glyph.Coins
     AdviceKind.POWER_SHORT, AdviceKind.NO_POWER -> Glyph.Bolt
-    AdviceKind.WATER_SHORT, AdviceKind.NO_WATER, AdviceKind.NO_SEWER -> Glyph.Drop
+    AdviceKind.WATER_SHORT, AdviceKind.NO_WATER, AdviceKind.NO_PRESSURE, AdviceKind.NO_SEWER -> Glyph.Drop
     AdviceKind.ZONE_MORE -> Glyph.Zone
     AdviceKind.NO_ROAD, AdviceKind.NO_WAY_IN, AdviceKind.UNREACHED -> Glyph.Road
     AdviceKind.NO_PORT -> Glyph.Anchor
     AdviceKind.NO_STAFF -> Glyph.Cap
     AdviceKind.UNAPPEALING -> Glyph.Warn
+    AdviceKind.BROWNFIELD -> Glyph.Smoke
+    AdviceKind.NO_LADDERS -> Glyph.Flame
     AdviceKind.LEISURE -> Glyph.Tree
     AdviceKind.GARBAGE, AdviceKind.GARBAGE_FAR -> Glyph.Bin
     AdviceKind.FLOODING -> Glyph.Rain
