@@ -69,7 +69,7 @@ The demand bars in the strip show what the town wants, worked out again each wee
 
 - Homes are wanted when there are more jobs than people to fill them, plus newcomers. Nobody moves in without a way in. A railway station on a line to the edge brings more, and so does an airport. People forced out of town put newcomers off for a while.
 - Shops are wanted for what the town's people spend. Better-off people spend more.
-- Works are wanted for the outside market, which grows with the town and the years and rises and falls with the economy. A road to the edge, a freight yard, a freight terminal and a port all make it bigger. Works are also wanted for goods the town brings in that it could make.
+- Works are wanted for the outside market, which grows with the town and the years and rises and falls with the economy. A road to the edge, a freight yard, a freight terminal and a port all make it bigger. Works are also wanted for goods the town brings in that it could make. From 10,000 people on, works and farms are only wanted as far as there are workers for them.
 - Offices, once they come in, are wanted more and more as the town and the years grow.
 - Farms are wanted for food and timber, and for the market.
 - Mixed use takes from both homes and shops when both are wanted. It only comes down when there's too much of both.

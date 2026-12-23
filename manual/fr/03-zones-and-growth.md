@@ -69,7 +69,7 @@ Les barres de demande dans la barre montrent ce que la ville veut, recalculé ch
 
 - Les logements sont demandés quand il y a plus d'emplois que de gens pour les occuper, plus les nouveaux arrivants. Personne n'emménage sans moyen d'entrer. Une gare sur une ligne qui mène au bord en amène plus, et un aéroport aussi. Les gens chassés de la ville découragent les nouveaux arrivants pendant un certain temps.
 - Les commerces sont demandés selon ce que les habitants dépensent. Les gens plus aisés dépensent plus.
-- Les usines sont demandées pour le marché extérieur, qui grandit avec la ville et les années, et monte et descend avec l'économie. Une route jusqu'au bord, une gare de triage, un terminal de fret et un port l'agrandissent tous. Les usines sont aussi demandées pour les marchandises que la ville importe et qu'elle pourrait fabriquer.
+- Les usines sont demandées pour le marché extérieur, qui grandit avec la ville et les années, et monte et descend avec l'économie. Une route jusqu'au bord, une gare de triage, un terminal de fret et un port l'agrandissent tous. Les usines sont aussi demandées pour les marchandises que la ville importe et qu'elle pourrait fabriquer. À partir de 10 000 habitants, les usines et les fermes ne sont demandées que dans la mesure où il y a des travailleurs pour elles.
 - Les bureaux, une fois arrivés, sont de plus en plus demandés à mesure que la ville grandit et que les années passent.
 - Les fermes sont demandées pour la nourriture et le bois, et pour le marché.
 - Le zonage mixte puise dans la demande des logements et des commerces quand les deux sont demandés. Il ne diminue que quand il y a trop des deux.

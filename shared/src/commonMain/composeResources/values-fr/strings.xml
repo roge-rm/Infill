@@ -706,6 +706,7 @@
     <string name="demand_airports">Aéroports</string>
     <string name="demand_working_from_home">Télétravail</string>
     <string name="demand_tax">Le taux de taxe</string>
+    <string name="demand_few_workers">Pas assez de travailleurs</string>
     <string name="tax">Taxe</string>
     <string name="tax_shared_offices">La même taxe que les bureaux.</string>
     <string name="tax_shared_shops">La même taxe que les commerces.</string>

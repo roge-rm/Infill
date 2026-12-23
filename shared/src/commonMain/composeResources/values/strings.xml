@@ -707,6 +707,7 @@
     <string name="demand_airports">Airports</string>
     <string name="demand_working_from_home">Working from home</string>
     <string name="demand_tax">The tax rate</string>
+    <string name="demand_few_workers">Not enough workers for them</string>
     <string name="tax">Tax</string>
     <string name="tax_shared_offices">The same tax as offices.</string>
     <string name="tax_shared_shops">The same tax as shops.</string>
