@@ -134,7 +134,7 @@ sudo apt install openjdk-21-jdk cmake g++ dpkg-dev
 ./gradlew :desktop:appImageAmd64   # AppImage, x86_64
 ./gradlew :desktop:appImageArm64   # AppImage, aarch64
 ./gradlew :desktop:windowsX64      # Windows installer and zip
-tools/build-release.sh 0.16.0      # every file of a release, with SHA256SUMS
+tools/build-release.sh 0.17.0      # every file of a release, with SHA256SUMS
 ```
 
 The files come out in `desktop/build/deb`, `appimage` and `windows` (under the configured build root if `infill.buildRoot` is set). Build the Debian packages on Trixie so the native audio library matches the target. The release script needs the release key beside the project and the music files, which aren't in git.
