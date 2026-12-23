@@ -207,4 +207,43 @@ class CameraTest {
         assertTrue(r.size / 4 <= 2)
         assertEquals(0, tileRects(0, 0, 4, 4) { _, _ -> false }.size)
     }
+
+    @Test
+    fun aPlaceIsCentredInTheMapLeftBesideAPanel() {
+        for (aside in listOf(195f, -195f)) {
+            val c = camera()
+            c.view = view
+            c.aside = aside
+            c.centreOn(140, 130)
+            run(c, 2f, 1f / 60f)
+            val at = c.tileToScreen(140.5f, 130.5f, view)
+            assertEquals(500f + aside, at.x, 1f)
+            assertEquals(400f, at.y, 1f)
+            assertEquals(140.5f, c.sightX, 0.05f)
+        }
+    }
+
+    @Test
+    fun aPlaceIsCentredForTheZoomBeingEasedTo() {
+        val c = camera()
+        c.view = view
+        c.aside = 195f
+        c.zoomToward(2f, Offset(500f, 400f), view)
+        c.centreOn(140, 130)
+        run(c, 2f, 1f / 60f)
+        assertEquals(64f, c.tilePx)
+        assertEquals(695f, c.tileToScreen(140.5f, 130.5f, view).x, 1f)
+    }
+
+    @Test
+    fun centringBesideAPanelStaysOnTheMap() {
+        val c = camera()
+        c.view = view
+        c.aside = 195f
+        c.centreOn(0, 0)
+        run(c, 2f, 1f / 60f)
+        assertEquals(0f, c.centreX)
+        // Still clear of the panel, which takes 390.
+        assertTrue(c.tileToScreen(0f, 0f, view).x > 390f)
+    }
 }

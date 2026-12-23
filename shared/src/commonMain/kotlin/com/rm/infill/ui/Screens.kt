@@ -1,5 +1,6 @@
 package com.rm.infill.ui
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -37,7 +38,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -105,6 +105,7 @@ import com.rm.infill.sim.TerrainGen
 import com.rm.infill.sim.TerrainOptions
 import com.rm.infill.sim.Resource
 import com.rm.infill.ui.theme.Infill
+import com.rm.infill.ui.theme.focusRing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -125,7 +126,7 @@ fun BigButton(text: String, primary: Boolean = false, enabled: Boolean = true, g
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(if (primary) c.accent else c.button)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = null, indication = if (primary) focusRing(c.onAccent) else LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = if (tight) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -803,6 +804,12 @@ private val ACTION_NAMES: Map<KeyAction, StringResource> = mapOf(
     KeyAction.Menu to Res.string.menu,
 )
 
+/** A heading and its choices, kept in one column. */
+@Composable
+private fun Setting(content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+}
+
 @Composable
 private fun SettingHead(title: StringResource, glyph: Glyph) {
     val c = Infill.colors
@@ -859,15 +866,15 @@ fun SettingsWindow(settings: Settings, onClose: () -> Unit) {
             TrayTab(SettingsTab.Game, stringResource(Res.string.settings_game), Glyph.Warn),
             TrayTab(SettingsTab.Keys, stringResource(Res.string.keys), Glyph.List),
         )
-        Window(Res.string.settings, onClose, Glyph.Auto, help = "settings-and-sound", top = {
+        Window(Res.string.settings, onClose, Glyph.Auto, help = "settings-and-sound", columns = 2, gap = 10.dp, minHeight = 340.dp, top = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (t in tabs) TabButton(t, t.key == tab, stacked = false, Modifier.weight(1f)) { tab = t.key as SettingsTab }
             }
         }) {
-            // As tall as the tallest short tab, so the tabs stay put when moving between them.
-            Column(Modifier.heightIn(min = 340.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                when (tab) {
-                    SettingsTab.Display -> {
+            // At least as tall as the tallest short tab, so the tabs stay put when moving between them.
+            when (tab) {
+                SettingsTab.Display -> {
+                    Setting {
                         SettingHead(Res.string.graphics, Glyph.Mountain)
                         Chips(GraphicsLevel.entries, settings.graphics, {
                             stringResource(
@@ -878,6 +885,8 @@ fun SettingsWindow(settings: Settings, onClose: () -> Unit) {
                                 },
                             )
                         }) { settings.graphics = it }
+                    }
+                    Setting {
                         SettingHead(Res.string.theme, Glyph.Lights)
                         Chips(ThemeChoice.entries, settings.theme, {
                             stringResource(
@@ -888,6 +897,8 @@ fun SettingsWindow(settings: Settings, onClose: () -> Unit) {
                                 },
                             )
                         }) { settings.theme = it }
+                    }
+                    Setting {
                         SettingHead(Res.string.tool_side, Glyph.Arrows)
                         Chips(ToolSide.entries, settings.toolSide, {
                             stringResource(
@@ -898,10 +909,14 @@ fun SettingsWindow(settings: Settings, onClose: () -> Unit) {
                                 },
                             )
                         }) { settings.toolSide = it }
+                    }
+                    Setting {
                         SettingHead(Res.string.ui_size, Glyph.Zone)
                         Chips(Settings.SCALES, settings.uiScale, { stringResource(Res.string.percent, (it * 100).toInt()) }) { settings.uiScale = it }
-                        // Only once there's more than one language to pick.
-                        if (Settings.LANGUAGES.size > 1) {
+                    }
+                    // Only once there's more than one language to pick.
+                    if (Settings.LANGUAGES.size > 1) {
+                        Setting {
                             SettingHead(Res.string.language, Glyph.Book)
                             // Each language by its own name, so it can be found whatever's showing.
                             Chips(listOf("") + Settings.LANGUAGES.keys, settings.language, {
@@ -909,41 +924,47 @@ fun SettingsWindow(settings: Settings, onClose: () -> Unit) {
                             }) { settings.language = it }
                         }
                     }
-                    SettingsTab.Sound -> {
-                        val levels = (0..100 step 10).toList()
-                        @Composable
-                        fun level(v: Int) = if (v == 0) stringResource(Res.string.volume_off) else stringResource(Res.string.percent, v)
-                        StepSlider(Res.string.volume_master, levels, settings.master / 10 * 10, { level(it) }) { settings.master = it }
-                        StepSlider(Res.string.volume_town, levels, settings.townVolume / 10 * 10, { level(it) }) { settings.townVolume = it }
-                        StepSlider(Res.string.volume_effects, levels, settings.effectsVolume / 10 * 10, { level(it) }) { settings.effectsVolume = it }
-                        StepSlider(Res.string.volume_music, levels, settings.musicVolume / 10 * 10, { level(it) }) { settings.musicVolume = it }
-                    }
-                    SettingsTab.Game -> {
+                }
+                SettingsTab.Sound -> {
+                    val levels = (0..100 step 10).toList()
+                    @Composable
+                    fun level(v: Int) = if (v == 0) stringResource(Res.string.volume_off) else stringResource(Res.string.percent, v)
+                    StepSlider(Res.string.volume_master, levels, settings.master / 10 * 10, { level(it) }) { settings.master = it }
+                    StepSlider(Res.string.volume_town, levels, settings.townVolume / 10 * 10, { level(it) }) { settings.townVolume = it }
+                    StepSlider(Res.string.volume_effects, levels, settings.effectsVolume / 10 * 10, { level(it) }) { settings.effectsVolume = it }
+                    StepSlider(Res.string.volume_music, levels, settings.musicVolume / 10 * 10, { level(it) }) { settings.musicVolume = it }
+                }
+                SettingsTab.Game -> {
+                    Setting {
                         SettingHead(Res.string.disasters, Glyph.Warn)
                         Chips(listOf(0, 1, 2), settings.disasters, {
                             stringResource(listOf(Res.string.disasters_off, Res.string.disasters_fewer, Res.string.disasters_normal)[it])
                         }) { settings.disasters = it }
+                    }
+                    Setting {
                         SettingHead(Res.string.money_shown, Glyph.Coins)
                         Chips(listOf(false, true), settings.dayDollars, {
                             stringResource(if (it) Res.string.money_of_the_day else Res.string.money_of_1900)
                         }) { settings.dayDollars = it }
                     }
-                    SettingsTab.Keys -> {
-                        // The controller's buttons show once one's been used.
-                        val pad = Pad.seen
-                        @Composable
-                        fun chip(text: String, waiting: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = Text(
-                            text,
-                            color = if (waiting) c.onAccent else c.text,
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (waiting) c.accent else c.button)
-                                .clickable(role = Role.Button, onClick = onClick)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                        if (pad) {
+                }
+                SettingsTab.Keys -> {
+                    // The controller's buttons show once one's been used.
+                    val pad = Pad.seen
+                    @Composable
+                    fun chip(text: String, waiting: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = Text(
+                        text,
+                        color = if (waiting) c.onAccent else c.text,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (waiting) c.accent else c.button)
+                            .clickable(role = Role.Button, onClick = onClick)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                    if (pad) {
+                        Setting {
                             SettingHead(Res.string.controller, Glyph.Arrows)
                             Chips(PadScheme.entries, settings.padScheme, {
                                 stringResource(
@@ -962,33 +983,33 @@ fun SettingsWindow(settings: Settings, onClose: () -> Unit) {
                                 Text(stringResource(Res.string.controller), color = c.textDim, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.width(PAD_CHIP))
                             }
                         }
-                        for ((action, title) in ACTION_NAMES) {
-                            val keys = settings.keys.filterValues { it == action }.keys.map { keyName(it) }
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(stringResource(title), color = c.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                                chip(
-                                    if (capturing == action) stringResource(Res.string.press_a_key) else keys.joinToString("  ").ifEmpty { "—" },
-                                    capturing == action,
-                                ) { capturingPad = null; capturing = if (capturing == action) null else action }
-                                if (pad) {
-                                    // On its own, or with the scheme's shift held.
-                                    val button = settings.pad.entries.firstOrNull { it.value == action }?.key
-                                    val shifted = settings.padMap(true).entries.firstOrNull { it.value == action }?.key
-                                    val name = when {
-                                        button != null -> padName(button)
-                                        shifted != null -> stringResource(Res.string.pad_with, padName(settings.padScheme.shift), padName(shifted))
-                                        else -> "—"
-                                    }
-                                    chip(
-                                        if (capturingPad == action) stringResource(Res.string.press_a_button) else name,
-                                        capturingPad == action,
-                                        Modifier.width(PAD_CHIP),
-                                    ) { capturing = null; capturingPad = if (capturingPad == action) null else action }
+                    }
+                    for ((action, title) in ACTION_NAMES) {
+                        val keys = settings.keys.filterValues { it == action }.keys.map { keyName(it) }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(stringResource(title), color = c.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            chip(
+                                if (capturing == action) stringResource(Res.string.press_a_key) else keys.joinToString("  ").ifEmpty { "—" },
+                                capturing == action,
+                            ) { capturingPad = null; capturing = if (capturing == action) null else action }
+                            if (pad) {
+                                // On its own, or with the scheme's shift held.
+                                val button = settings.pad.entries.firstOrNull { it.value == action }?.key
+                                val shifted = settings.padMap(true).entries.firstOrNull { it.value == action }?.key
+                                val name = when {
+                                    button != null -> padName(button)
+                                    shifted != null -> stringResource(Res.string.pad_with, padName(settings.padScheme.shift), padName(shifted))
+                                    else -> "—"
                                 }
+                                chip(
+                                    if (capturingPad == action) stringResource(Res.string.press_a_button) else name,
+                                    capturingPad == action,
+                                    Modifier.width(PAD_CHIP),
+                                ) { capturing = null; capturingPad = if (capturingPad == action) null else action }
                             }
                         }
-                        BigButton(stringResource(Res.string.reset_keys)) { settings.resetKeys() }
                     }
+                    Box(Modifier.spanColumns()) { BigButton(stringResource(Res.string.reset_keys)) { settings.resetKeys() } }
                 }
             }
         }

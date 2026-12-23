@@ -1,5 +1,6 @@
 package com.rm.infill.ui
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -105,20 +106,21 @@ object Achievements {
 fun AchievementsWindow(onClose: () -> Unit) {
     val c = Infill.colors
     val earned = Achievements.earned()
-    Window(Res.string.achievements, onClose, Glyph.Star) {
-        Text(stringResource(Res.string.achievements_count, earned.size, Achievement.entries.size), color = c.textDim, fontSize = 13.sp)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (a in Achievement.entries) {
-                val got = a in earned
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).background(if (got) c.good else c.button),
-                        contentAlignment = Alignment.Center,
-                    ) { GlyphIcon(if (got) Glyph.Star else Glyph.Hourglass, if (got) Color.White else c.textDim, Modifier.size(16.dp)) }
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(a.title), color = if (got) c.text else c.textDim, fontSize = 14.sp)
-                        Text(stringResource(a.detail), color = c.textDim, fontSize = 12.sp)
-                    }
+    Window(Res.string.achievements, onClose, Glyph.Star, columns = MOST_COLUMNS, gap = 10.dp) {
+        Text(
+            stringResource(Res.string.achievements_count, earned.size, Achievement.entries.size), color = c.textDim, fontSize = 13.sp,
+            modifier = Modifier.spanColumns().padding(bottom = 8.dp),
+        )
+        for (a in Achievement.entries) {
+            val got = a in earned
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).background(if (got) c.good else c.button),
+                    contentAlignment = Alignment.Center,
+                ) { GlyphIcon(if (got) Glyph.Star else Glyph.Hourglass, if (got) Color.White else c.textDim, Modifier.size(16.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(a.title), color = if (got) c.text else c.textDim, fontSize = 14.sp)
+                    Text(stringResource(a.detail), color = c.textDim, fontSize = 12.sp)
                 }
             }
         }

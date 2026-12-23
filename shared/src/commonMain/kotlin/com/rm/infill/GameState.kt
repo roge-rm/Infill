@@ -82,6 +82,15 @@ class GameState(val city: City) {
         }
     }
 
+    /** What reads the town again as the player changes it. Used on the screen's thread only. */
+    private val watching = ArrayList<() -> Unit>()
+
+    /** Runs [read] with the town held after each change of the player's, so it shows without waiting for the sim again. Gives how to stop it. */
+    fun onEdit(read: () -> Unit): () -> Unit {
+        watching += read
+        return { watching -= read }
+    }
+
     fun apply(action: Action): Plan {
         val plan = locked {
             city.apply(action).also { plan ->
@@ -91,6 +100,7 @@ class GameState(val city: City) {
                     for (i in plan.changes) changed += i
                     edited = true
                     city.refreshViews()
+                    watching.forEach { it() }
                 }
             }
         }
@@ -116,6 +126,7 @@ class GameState(val city: City) {
                     edited = true
                 }
                 city.refreshViews()
+                watching.forEach { it() }
             }
         }
         revision++
@@ -170,7 +181,10 @@ class GameState(val city: City) {
 
     /** Changes that aren't actions: taxes, funding and the toll. */
     private fun setting(change: () -> Unit) {
-        locked(change)
+        locked {
+            change()
+            watching.forEach { it() }
+        }
         revision++
     }
 

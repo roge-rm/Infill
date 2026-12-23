@@ -1,5 +1,6 @@
 package com.rm.infill.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -74,8 +75,10 @@ fun ChronicleWindow(game: GameState, onGo: (Int, Int) -> Unit, onClose: () -> Un
     val city = game.city
     var everything by remember { mutableStateOf(false) }
     val months = stringArrayResource(Res.array.month_short)
-    Window(Res.string.chronicle, onClose, Glyph.Calendar, help = "the-towns-story") {
-        Chips(listOf(false, true), everything, { stringResource(if (it) Res.string.chronicle_all else Res.string.chronicle_headlines) }) { everything = it }
+    Window(Res.string.chronicle, onClose, Glyph.Calendar, help = "the-towns-story", columns = MOST_COLUMNS) {
+        Box(Modifier.spanColumns()) {
+            Chips(listOf(false, true), everything, { stringResource(if (it) Res.string.chronicle_all else Res.string.chronicle_headlines) }) { everything = it }
+        }
         // Each story with the era it happened in.
         val told = remember(city.chronicle.size, everything) {
             var era = Era.TOWNSHIP

@@ -1,5 +1,6 @@
 package com.rm.infill.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -123,24 +124,25 @@ fun grantNoun(k: GrantKind): StringResource = when (k) {
 @Composable
 fun OpinionWindow(game: GameState, onGo: (Int, Int) -> Unit, onClose: () -> Unit) {
     val c = Infill.colors
-    game.revision
-    val city = game.city
+    val s = figures(game, read = ::OpinionFigures)
     val months = stringArrayResource(Res.array.month_short)
     // A month number counts from January 1900.
     @Composable
     fun date(month: Int) = stringResource(Res.string.date, months.getOrElse(month % 12) { "" }, 1900 + month / 12)
-    Window(Res.string.opinion, onClose, Glyph.Person, help = "public-opinion") {
-        StatGrid(listOf(StatItem(Glyph.Person, stringResource(Res.string.approval), stringResource(Res.string.percent, city.approval), city.approval / 100f, toneOf(city.approval, 60, Opinion.START - 20), wide = true)))
-        Section(stringResource(Res.string.what_people_think), Glyph.List) {
-            val weights = Opinion.weights(city.era)
-            StatGrid(Concern.entries.filter { weights[it.ordinal] > 0 }.sortedByDescending { weights[it.ordinal] }.map { k ->
-                val score = city.concerns[k.ordinal]
-                StatItem(concernGlyph(k), stringResource(concernName(k)), stringResource(Res.string.percent, score), score / 100f, toneOf(score, 60, 35))
-            })
+    Window(Res.string.opinion, onClose, Glyph.Person, help = "public-opinion", columns = 2) {
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            StatGrid(listOf(StatItem(Glyph.Person, stringResource(Res.string.approval), stringResource(Res.string.percent, s.approval), s.approval / 100f, toneOf(s.approval, 60, Opinion.START - 20), wide = true)))
+            Section(stringResource(Res.string.what_people_think), Glyph.List) {
+                val weights = Opinion.weights(s.era)
+                StatGrid(Concern.entries.filter { weights[it.ordinal] > 0 }.sortedByDescending { weights[it.ordinal] }.map { k ->
+                    val score = s.scores[k.ordinal]
+                    StatItem(concernGlyph(k), stringResource(concernName(k)), stringResource(Res.string.percent, score), score / 100f, toneOf(score, 60, 35))
+                })
+            }
         }
         Section(stringResource(Res.string.petitions), Glyph.Book) {
-            if (city.petitions.isEmpty()) Text(stringResource(Res.string.petitions_none), color = c.textDim, fontSize = 13.sp)
-            for (p in city.petitions.toList()) {
+            if (s.petitions.isEmpty()) Text(stringResource(Res.string.petitions_none), color = c.textDim, fontSize = 13.sp)
+            for (p in s.petitions) {
                 Text(
                     stringResource(Res.string.petition_until, stringResource(wantName(p.want)).replaceFirstChar { it.uppercase() }, date(p.until)),
                     color = c.text, fontSize = 14.sp,
@@ -150,7 +152,7 @@ fun OpinionWindow(game: GameState, onGo: (Int, Int) -> Unit, onClose: () -> Unit
             }
         }
         Section(stringResource(Res.string.grant), Glyph.Coin) {
-            val g = city.grant
+            val g = s.grant
             if (g == null) Text(stringResource(Res.string.grant_none), color = c.textDim, fontSize = 13.sp)
             else {
                 val text = when (g.kind) {
@@ -159,11 +161,11 @@ fun OpinionWindow(game: GameState, onGo: (Int, Int) -> Unit, onClose: () -> Unit
                     GrantKind.TRANSIT -> Res.string.grant_transit
                     GrantKind.RESILIENCE -> Res.string.grant_resilience
                 }
-                Text(stringResource(text, moneyText(g.amount), g.goal, date(g.until), city.grantFigure(g.kind)), color = c.text, fontSize = 14.sp)
+                Text(stringResource(text, moneyText(g.amount), g.goal, date(g.until), s.grantSoFar), color = c.text, fontSize = 14.sp)
             }
         }
         Section(stringResource(Res.string.elections), Glyph.Check) {
-            val on = city.elections
+            val on = s.elections
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (on) c.accent else c.button)
                     .semantics(mergeDescendants = true) {}
@@ -173,11 +175,11 @@ fun OpinionWindow(game: GameState, onGo: (Int, Int) -> Unit, onClose: () -> Unit
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(stringResource(Res.string.hold_elections), color = if (on) c.onAccent else c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (on) Text(stringResource(Res.string.next_election, city.nextElection()), color = c.onAccent, fontSize = 12.sp, maxLines = 1)
+                if (on) Text(stringResource(Res.string.next_election, s.nextElection), color = c.onAccent, fontSize = 12.sp, maxLines = 1)
             }
-            if (on && city.grantsThisTerm > 0) Text(stringResource(Res.string.grants_this_term, city.grantsThisTerm), color = c.textDim, fontSize = 13.sp)
-            if (city.taxCapUntil > city.monthNow) {
-                Text(stringResource(Res.string.taxes_capped, city.maxTax(), date(city.taxCapUntil)), color = c.warn, fontSize = 13.sp)
+            if (on && s.grantsThisTerm > 0) Text(stringResource(Res.string.grants_this_term, s.grantsThisTerm), color = c.textDim, fontSize = 13.sp)
+            s.taxCapUntil?.let {
+                Text(stringResource(Res.string.taxes_capped, s.maxTax, date(it)), color = c.warn, fontSize = 13.sp)
             }
         }
     }

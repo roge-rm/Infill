@@ -22,7 +22,7 @@ Sous la barre se trouve la ligne de conseils, et en dessous, les nouvelles à me
 
 La barre d'outils a sept boutons : **Inspecter**, **Démolir**, **Zonage**, **Transport**, **Réseaux**, **Services** et **Loisirs**. Puis annuler et rétablir.
 
-Un bouton ouvre son plateau : des onglets pour les outils qui le partagent, une ligne qui nomme ce qui est choisi et son prix, et les choix en tuiles. Touchez la ligne pour replier le plateau, et il se replie tout seul une fois que vous avez construit quelque chose. Toucher de nouveau le même bouton range l'outil et revient à **Inspecter**. Seul ce que l'année et l'ère permettent est affiché.
+Un bouton ouvre son plateau : des onglets pour les outils qui le partagent, une ligne qui nomme ce qui est choisi et son prix, et les choix en tuiles. Touchez la ligne pour replier le plateau, et il se replie tout seul une fois que vous avez construit quelque chose. Toucher de nouveau le même bouton range l'outil et revient à **Inspecter**. Seul ce que l'année et l'ère permettent est affiché. Sur une tablette ou un ordinateur, les tuiles portent leur nom et leur prix, ou seulement une image s'il n'y a pas assez de place pour toutes.
 
 Avec un outil choisi, un doigt construit et deux doigts déplacent et zooment la carte. Les tracés comme les routes, les voies ferrées et les conduites se glissent, et vont dans un sens puis dans l'autre. Les bâtiments se placent là où vous levez le doigt. Pendant que vous glissez, la taille et le coût s'affichent à côté, comme 10×5 pour une zone ou 24 cases pour un tracé. Un bâtiment peut aller sur un terrain zoné où rien n'est encore construit, et le zonage dessous disparaît.
 
@@ -44,6 +44,12 @@ Avec **Inspecter**, un doigt déplace la carte et toucher ouvre une fiche sur ce
 - **Transport** : circulation, chemin de fer, transport en commun, marchandises, intersections, trajets et portée.
 
 Les trajets et la portée partent de la route que vous inspectez : d'où vient sa circulation et où elle va, et jusqu'où on peut rouler à partir d'elle.
+
+## Fenêtres
+
+Sur une tablette large ou un ordinateur, les fenêtres Budget, Demande, Habitants, Opinion et Graphiques et la fiche d'Inspecter s'ouvrent sur le côté, et vous pouvez continuer à construire pendant qu'elles sont ouvertes. Il y en a une à la fois, et en ouvrir une autre prend sa place.
+
+Le bouton à côté de celui qui ferme la fenêtre l'ouvre en grand par-dessus la carte, et le même bouton la remet sur le côté. Les autres fenêtres s'ouvrent ensuite de la même façon. Inspecter reste sur le côté.
 
 ## Annuler
 

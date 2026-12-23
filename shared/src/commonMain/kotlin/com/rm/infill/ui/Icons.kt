@@ -263,6 +263,7 @@ enum class Glyph {
     Arrows, Target, Pylon, Coin, Diamond, Tree, Bus, Manhole, Ladder, Ambulance, Sack, Glass, Hat,
     Person, Briefcase, Wrench, Calendar, Snow, Gavel, Tag, Check, Warn, Building, Cable, Phone, Mast,
     Anchor, Ship, Suitcase, Bridge, Plane, Speaker, Book, Ball, Mask, Bike,
+    Dock, Widen,
 }
 
 /** The drawing for [tool]. */
@@ -340,6 +341,12 @@ fun DrawScope.glyph(g: Glyph, u: Float, c: Color) {
             line(9f, 6.5f + k * 5.5f, 20f, 6.5f + k * 5.5f)
         }
         Glyph.Remove -> { line(6f, 6f, 18f, 18f, 3f * u); line(18f, 6f, 6f, 18f, 3f * u) }
+        Glyph.Dock, Glyph.Widen -> {
+            // A screen with a window down its side, or across most of it.
+            drawRoundRect(c, Offset(3 * u, 5 * u), Size(18 * u, 14 * u), CornerRadius(2 * u), style = Stroke(1.8f * u))
+            if (g == Glyph.Dock) drawRect(c, Offset(5.5f * u, 7.5f * u), Size(4.5f * u, 9 * u))
+            else drawRect(c, Offset(6 * u, 7.5f * u), Size(12 * u, 9 * u))
+        }
         Glyph.Renew -> {
             drawArc(c, 200f, 280f, false, Offset(5 * u, 5 * u), Size(14 * u, 14 * u), style = Stroke(2.4f * u, cap = StrokeCap.Round))
             drawPath(path(15f, 3f, 21f, 6.5f, 15f, 10f), c)

@@ -22,7 +22,7 @@ Under the strip is the advice line, and under that, news as it happens: a fire, 
 
 The toolbar has seven buttons: **Inspect**, **Bulldoze**, **Zones**, **Transport**, **Utilities**, **Services** and **Leisure**. Then undo and redo.
 
-A button opens its tray: tabs for the tools that share it, a line naming what's picked and its price, and the choices as tiles. Tap the line to fold the tray away, and it folds by itself once you've built something. Tapping the same button again puts the tool away and goes back to **Inspect**. Only what the year and era allow is shown.
+A button opens its tray: tabs for the tools that share it, a line naming what's picked and its price, and the choices as tiles. Tap the line to fold the tray away, and it folds by itself once you've built something. Tapping the same button again puts the tool away and goes back to **Inspect**. Only what the year and era allow is shown. On a tablet or a computer the tiles have their names and prices on them, or only pictures if there isn't room for them all.
 
 With a tool picked, one finger builds and two fingers move and zoom the map. Lines like roads, track and pipes are dragged, and go along one way then the other. Buildings go where you lift your finger. While you drag, the size and the cost show beside it, as 10×5 for an area or 24 tiles for a line. A building can go on zoned land with nothing built on it yet, and the zone under it goes.
 
@@ -44,6 +44,12 @@ With **Inspect**, one finger moves the map and a tap opens a card on what's ther
 - **Transport**: traffic, railway, transit, goods, junctions, trips and reach.
 
 Trips and reach work from the road you're inspecting: where its traffic comes from and goes, and how far you can drive from it.
+
+## Windows
+
+On a wide tablet or a computer, the Budget, Demand, People, Opinion and Graphs windows and the Inspect card open at the side, and you can keep building while they're open. There's one at a time, and opening another takes its place.
+
+The button beside a window's close button opens it wide over the map, and the same button puts it back at the side. The other windows open the same way from then on. Inspect stays at the side.
 
 ## Undo
 

@@ -47,6 +47,8 @@ import com.rm.infill.res.name_value
 import com.rm.infill.res.percent
 import com.rm.infill.res.close
 import com.rm.infill.res.help
+import com.rm.infill.res.window_dock
+import com.rm.infill.res.window_wide
 import com.rm.infill.res.tap_again
 import com.rm.infill.ui.theme.Infill
 import org.jetbrains.compose.resources.stringResource
@@ -118,6 +120,18 @@ fun HelpButton(onClick: () -> Unit) {
             .semantics { contentDescription = label }.clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { GlyphIcon(Glyph.Book, c.textDim, Modifier.size(17.dp)) }
+}
+
+/** Opens a docked window wide over the map, or puts a wide one back at the side. */
+@Composable
+fun DockButton(docked: Boolean, onClick: () -> Unit) {
+    val c = Infill.colors
+    val label = stringResource(if (docked) Res.string.window_wide else Res.string.window_dock)
+    Box(
+        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(c.button)
+            .semantics { contentDescription = label }.clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { GlyphIcon(if (docked) Glyph.Widen else Glyph.Dock, c.textDim, Modifier.size(18.dp)) }
 }
 
 /** A word about how it is, in its tone's colour. */
@@ -195,7 +209,7 @@ fun StatCell(s: StatItem, modifier: Modifier = Modifier) {
             GlyphIcon(s.glyph, if (s.tone == Tone.Plain || s.fraction == null) c.textDim else toneColour(s.tone), Modifier.size(17.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(s.label, color = c.textDim, fontSize = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(s.label, color = c.textDim, fontSize = Type.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(s.value, color = c.text, fontSize = Type.body, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             s.fraction?.let { Meter(it, toneColour(s.tone), Modifier.fillMaxWidth()) }
             s.parts?.let { StackedBar(it, Modifier.fillMaxWidth()) }

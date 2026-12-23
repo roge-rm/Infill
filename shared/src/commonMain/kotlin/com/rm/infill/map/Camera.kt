@@ -49,6 +49,12 @@ class Camera(
     /** The view's size as last drawn, for how far a glide may go before it jumps instead. */
     var view = Size.Zero
 
+    /** How far right of the view's middle the middle of the map in sight is, in pixels, with a panel over one side. */
+    var aside = 0f
+
+    /** The tile across at the middle of the map in sight. */
+    val sightX: Float get() = centreX + aside / tilePx
+
     // A fling, in screen pixels a second.
     private var flingX = 0f
     private var flingY = 0f
@@ -126,11 +132,13 @@ class Camera(
         centreY = y.coerceIn(0f, mapHeight.toFloat())
     }
 
-    /** Glides to the middle of tile [x], [y], or jumps there if it's many screens away. */
+    /** Glides until tile [x], [y] is in the middle of the map in sight, or as near as the map's edge lets it, or jumps there if it's many screens away. */
     fun centreOn(x: Int, y: Int) {
         flingX = 0f
         flingY = 0f
-        val tx = x + 0.5f
+        // Worked out for the zoom an ease is on its way to.
+        val zoom = if (zoomTarget > 0f) zoomTarget else tilePx
+        val tx = (x + 0.5f - aside / zoom).coerceIn(0f, mapWidth.toFloat())
         val ty = y + 0.5f
         val far = hypot(tx - centreX, ty - centreY) * tilePx
         val screen = max(view.width, view.height)

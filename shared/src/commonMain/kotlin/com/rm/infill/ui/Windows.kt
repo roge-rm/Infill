@@ -1,5 +1,9 @@
 package com.rm.infill.ui
 
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -374,7 +378,8 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * A window over the map: the map dims behind it and a tap outside closes it.
  * Its title has a drawing and a close button. It keeps clear of the camera
- * cutout and scrolls if the screen is short.
+ * cutout and scrolls if the screen is short. With a [LocalDock] that's docked it
+ * sits down one side in one column, with the map in play beside it.
  */
 @Composable
 fun Window(
@@ -382,9 +387,14 @@ fun Window(
     /** The id of the manual's section about this window (its file name in manual/ without the number), for a button that opens it. */
     help: String? = null,
     maxWidth: Dp = WINDOW_WIDTH,
+    /** The most columns the content's blocks are set out in, see [WindowColumns]. */
+    columns: Int = 1,
+    /** The space between blocks, and the least the content's height is, with [columns]. */
+    gap: Dp = 18.dp,
+    minHeight: Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
-    WindowFrame(stringResource(title), onClose, glyph, top, help, maxWidth, content)
+    WindowFrame(stringResource(title), onClose, glyph, top, help, maxWidth, columns, gap, minHeight, content)
 }
 
 /** Opens the help at a section of the manual, or at its contents for null. Null where there's no help to open. */
@@ -407,29 +417,43 @@ internal object WindowTab {
 /** Whether the game is being played from the keyboard just now: a key was pressed since the last touch or click. */
 val LocalKeyboardPlay = compositionLocalOf { false }
 
+/** The same, asked at the moment of a click or a key, before the screen has caught up with it. */
+val LocalPlayedByKeys = staticCompositionLocalOf { { false } }
+
 @Composable
-fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (@Composable () -> Unit)? = null, help: String? = null, maxWidth: Dp = WINDOW_WIDTH, content: @Composable () -> Unit) {
+fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (@Composable () -> Unit)? = null, help: String? = null, maxWidth: Dp = WINDOW_WIDTH, columns: Int = 1, gap: Dp = 18.dp, minHeight: Dp = 0.dp, content: @Composable () -> Unit) {
     val c = Infill.colors
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    val dock = LocalDock.current
+    val docked = dock?.docked == true
+    Box(Modifier.fillMaxSize(), contentAlignment = if (!docked) Alignment.Center else if (dock.atStart) Alignment.TopStart else Alignment.TopEnd) {
         // The dimmed map behind: a tap on it closes the window. Screen readers
         // close it with back or the close button, so it's left out for them.
-        Box(
+        if (!docked) Box(
             Modifier
                 .matchParentSize()
                 .background(Color(0x66000000))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)
                 .clearAndSetSemantics { },
         )
+        val given = remember { GivenWidth() }
         ChromeBox(
             Modifier
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(12.dp)
-                .widthIn(max = maxWidth)
+                .then(if (docked) Modifier.dockSize() else Modifier)
+                .layout { measurable, constraints ->
+                    given.px = constraints.maxWidth
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+                .then(
+                    if (docked) Modifier else Modifier.padding(12.dp)
+                        .widthIn(max = if (columns > 1) COLUMN_WIDTH * columns + COLUMN_GAP * (columns - 1) + 32.dp else maxWidth),
+                )
                 // Taps on the window stay in it, without making it one big button for screen readers.
                 .pointerInput(Unit) { detectTapGestures { } }
                 .semantics { paneTitle = title },
         ) {
-            // Tab stays in the window, going round from the last button to the first, and Shift and Tab the other way.
+            // Docked, Tab goes in and out of it as it does the bars. Over the map, Tab stays in the window, going round from the last button to the first, and Shift and Tab the other way.
             val whole = remember { FocusRequester() }
             val first = remember { FocusRequester() }
             // Where the keys wait, with no ring, when there was nowhere behind the window for them to be.
@@ -438,12 +462,24 @@ fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (
             // Only while they wait can it be focused, so Tab and the arrows never land on it.
             var waiting by remember { mutableStateOf(false) }
             var held by remember { mutableStateOf(false) }
+            // Whether the place before the first button can have the keys, and has them.
+            var starting by remember { mutableStateOf(false) }
+            var atStart by remember { mutableStateOf(false) }
             val focusManager = LocalFocusManager.current
             val inputMode = LocalInputModeManager.current
-            // To the first button of what's in the window, or else the first in its title.
-            fun take() {
+            // To the first button in reading order of what's in the window: from a place just before it, focusable only for this.
+            fun toFirst() {
                 inputMode.requestInputMode(InputMode.Keyboard)
-                runCatching { first.requestFocus() }
+                starting = true
+                runCatching {
+                    first.requestFocus()
+                    if (atStart && !focusManager.moveFocus(FocusDirection.Next)) whole.requestFocus()
+                }
+                starting = false
+            }
+            // Or else to the first in its title.
+            fun take() {
+                toFirst()
                 if (!held || resting) {
                     // Or the window's first place for the keys would be where they are now.
                     waiting = false
@@ -459,19 +495,25 @@ fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (
                 if (!resting) waiting = false
             }
             val tab = remember { { if (held) false else { take(); true } } }
-            DisposableEffect(Unit) {
-                WindowTab.windows += tab
+            DisposableEffect(docked) {
+                if (!docked) WindowTab.windows += tab
                 onDispose { WindowTab.windows -= tab }
             }
+            if (docked) DisposableEffect(dock) { onDispose { dock.onKeys(false) } }
             Column(
-                Modifier
+                // In columns the window is as wide as they need, and the title goes across them.
+                (if (docked) Modifier.fillMaxWidth() else if (columns > 1) Modifier.width(IntrinsicSize.Max) else Modifier)
                     .padding(16.dp)
-                    .onFocusChanged { held = it.hasFocus }
+                    .onFocusChanged {
+                        held = it.hasFocus
+                        if (docked) dock.onKeys(it.hasFocus)
+                    }
                     .focusRequester(whole)
-                    .focusProperties { onExit = { cancelFocusChange() } }
+                    .focusProperties { onExit = { if (!docked) cancelFocusChange() } }
                     .focusGroup()
                     .onPreviewKeyEvent { e ->
-                        if (e.key != Key.Tab || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val arrow = resting && e.key in ARROWS
+                        if (docked && !resting || e.key != Key.Tab && !arrow || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         inputMode.requestInputMode(InputMode.Keyboard)
                         if (resting) {
                             take()
@@ -511,130 +553,138 @@ fun WindowFrame(title: String, onClose: () -> Unit, glyph: Glyph? = null, top: (
                     )
                     val openHelp = LocalHelp.current
                     if (help != null && openHelp != null) HelpButton { openHelp(help) }
+                    dock?.let { DockButton(docked, it.onSwitch) }
                     CloseButton(onClose)
                 }
                 // Opened from the keyboard, the keys go straight into the window.
                 val keyed = LocalKeyboardPlay.current
-                LaunchedEffect(Unit) {
-                    if (!keyed) {
+                LaunchedEffect(docked) {
+                    // Docked, the keys stay with the map unless they were in the panel before it.
+                    if (docked && !dock.takeKeys()) return@LaunchedEffect
+                    if (!docked && !keyed) {
                         waitHere()
                         return@LaunchedEffect
                     }
-                    // Buttons only take focus once the keys are in use.
-                    inputMode.requestInputMode(InputMode.Keyboard)
-                    runCatching { first.requestFocus() }
+                    toFirst()
                 }
                 // Switching to another app and back can leave the keys nowhere, where Tab isn't heard: they wait in the top window again.
                 val windowFocused = LocalWindowInfo.current.isWindowFocused
                 LaunchedEffect(windowFocused) {
                     if (windowFocused && WindowTab.windows.lastOrNull() === tab) waitHere()
                 }
+                // A button with the keys can go away under them, like the one for a bond the town can't sell any more: the window keeps the keys.
+                val screen = LocalWindowInfo.current
+                var hadKeys by remember { mutableStateOf(false) }
+                LaunchedEffect(held) {
+                    if (held || !hadKeys) {
+                        hadKeys = held
+                        return@LaunchedEffect
+                    }
+                    hadKeys = false
+                    // After a moment for whatever else is taking them.
+                    withFrameNanos { }
+                    val top = if (docked) WindowTab.windows.isEmpty() else WindowTab.windows.lastOrNull() === tab
+                    if (WindowTab.appFocused || !screen.isWindowFocused || !top) return@LaunchedEffect
+                    // Not on another button, which one Enter too many would press.
+                    waitHere()
+                }
                 // What stays put above the part that scrolls, such as tabs.
-                Column(Modifier.focusRequester(first).focusGroup()) {
+                Column {
+                    Box(
+                        Modifier
+                            .focusRequester(first)
+                            .onFocusChanged { atStart = it.isFocused }
+                            .focusProperties { canFocus = starting }
+                            .focusTarget(),
+                    )
                     top?.let { Box(Modifier.padding(top = 14.dp)) { it() } }
-                    Column(Modifier.padding(top = 14.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) { content() }
+                    Column(Modifier.padding(top = 14.dp).then(if (docked) Modifier.steadyHeight(title) else Modifier).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        if (columns > 1) WindowColumns(columns, gap, minHeight, given, content) else content()
+                    }
                 }
             }
         }
     }
 }
 
+/** As wide as docked windows are, with the space round them. */
+internal fun Modifier.dockSize(): Modifier = padding(DOCK_GAP).width(DOCK_WIDTH)
+
+/** Keeps a docked window's height steady as figures change, see [dockHeight]. Goes before the scroll; [about] is what it shows. */
+@Composable
+internal fun Modifier.steadyHeight(about: Any?): Modifier {
+    val last = remember(about) { intArrayOf(0) }
+    return layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        last[0] = dockHeight(placeable.height, last[0], DOCK_SLACK.roundToPx(), constraints.maxHeight)
+        layout(placeable.width, last[0]) { placeable.place(0, 0) }
+    }
+}
+
+/** The keys that, like Tab, take the keys from where they wait to a window's first button. */
+private val ARROWS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+
+/** How much shorter what's in a docked window gets before the window does: a few lines. */
+private val DOCK_SLACK = 72.dp
+
 /** Taxes, what each service gets, last month's money in and out, and the power and garbage. */
 @Composable
 fun BudgetWindow(game: GameState, onClose: () -> Unit, onOrdinances: () -> Unit = {}) {
     val c = Infill.colors
-    game.revision
     val city = game.city
-    val s = city.stats
-    Window(Res.string.budget, onClose, Glyph.Coins, help = "money") {
+    val s = figures(game, read = ::BudgetFigures)
+    Window(Res.string.budget, onClose, Glyph.Coins, help = "money", columns = MOST_COLUMNS) {
         Section(stringResource(Res.string.taxes), Glyph.Coin) {
-            Stepper(ZoneMark(com.rm.infill.sim.Zone.RESIDENTIAL), stringResource(Res.string.tax_residential), city.residentialTax, 1) { game.setTaxes(r = (city.residentialTax + it).coerceIn(0, city.maxTax())) }
-            Stepper(ZoneMark(com.rm.infill.sim.Zone.COMMERCIAL), stringResource(Res.string.tax_commercial), city.commercialTax, 1) { game.setTaxes(c = (city.commercialTax + it).coerceIn(0, city.maxTax())) }
-            Stepper(ZoneMark(com.rm.infill.sim.Zone.INDUSTRIAL), stringResource(Res.string.tax_industrial), city.industrialTax, 1) { game.setTaxes(i = (city.industrialTax + it).coerceIn(0, city.maxTax())) }
+            Stepper(ZoneMark(com.rm.infill.sim.Zone.RESIDENTIAL), stringResource(Res.string.tax_residential), s.residentialTax, 1) { game.setTaxes(r = (city.residentialTax + it).coerceIn(0, city.maxTax())) }
+            Stepper(ZoneMark(com.rm.infill.sim.Zone.COMMERCIAL), stringResource(Res.string.tax_commercial), s.commercialTax, 1) { game.setTaxes(c = (city.commercialTax + it).coerceIn(0, city.maxTax())) }
+            Stepper(ZoneMark(com.rm.infill.sim.Zone.INDUSTRIAL), stringResource(Res.string.tax_industrial), s.industrialTax, 1) { game.setTaxes(i = (city.industrialTax + it).coerceIn(0, city.maxTax())) }
         }
-        if (!city.sandbox) Section(stringResource(Res.string.bonds), Glyph.Coins) {
-            if (city.overseen) Text(stringResource(Res.string.overseer_note), color = c.bad, fontSize = 13.sp)
-            Text(stringResource(Res.string.bond_rating, Bonds.RATINGS[city.rating]), color = c.text, fontSize = 14.sp)
-            if (city.bonds.isEmpty()) Text(stringResource(Res.string.bonds_none), color = c.textDim, fontSize = 13.sp)
-            for (b in city.bonds) {
+        if (!s.sandbox) Section(stringResource(Res.string.bonds), Glyph.Coins) {
+            if (s.overseen) Text(stringResource(Res.string.overseer_note), color = c.bad, fontSize = 13.sp)
+            Text(stringResource(Res.string.bond_rating, Bonds.RATINGS[s.rating]), color = c.text, fontSize = 14.sp)
+            if (s.bonds.isEmpty()) Text(stringResource(Res.string.bonds_none), color = c.textDim, fontSize = 13.sp)
+            for (b in s.bonds) {
                 Text(
-                    stringResource(Res.string.bond_line, moneyText(b.raised), b.year, moneyText(b.payment), city.year + (b.monthsLeft + 11) / 12),
+                    stringResource(Res.string.bond_line, moneyText(b.raised), b.year, moneyText(b.payment), b.paidOff),
                     color = c.textDim, fontSize = 13.sp,
                 )
             }
-            val rate = Bonds.rate(city.year, city.rating)
-            val percent = "${rate / 100}.${(rate % 100).toString().padStart(2, '0')}"
-            for (years in listOf(1, 3)) if (city.canSellBond(years)) {
-                TextButton(stringResource(Res.string.sell_bond, moneyText(city.bondSize(years)), percent), false) { game.sellBond(years) }
+            val percent = "${s.bondRate / 100}.${(s.bondRate % 100).toString().padStart(2, '0')}"
+            for ((years, size) in s.bondsToSell) {
+                TextButton(stringResource(Res.string.sell_bond, moneyText(size), percent), false) { game.sellBond(years) }
             }
         }
         Section(stringResource(Res.string.ordinances), Glyph.Gavel) {
-            val inForce = Ordinance.entries.count { city.has(it) }
             Text(
-                if (inForce == 0) stringResource(Res.string.ordinances_none)
-                else stringResource(Res.string.ordinances_summary, inForce, moneyText(city.ordinanceCost()), moneyText(city.ordinanceIncome())),
+                if (s.inForce == 0) stringResource(Res.string.ordinances_none)
+                else stringResource(Res.string.ordinances_summary, s.inForce, moneyText(s.lawsCost), moneyText(s.lawsIncome)),
                 color = c.textDim, fontSize = 13.sp,
             )
             TextButton(stringResource(Res.string.ordinances), false, onOrdinances)
         }
         Section(stringResource(Res.string.funding), Glyph.Civic) {
-            Stepper(GlyphMark(Glyph.Star), stringResource(Res.string.police_station), city.policeFunding, 10) { game.setFunding(police = (city.policeFunding + it).coerceIn(0, 100)) }
-            Stepper(GlyphMark(Glyph.Flame), stringResource(Res.string.fire_station), city.fireFunding, 10) { game.setFunding(fire = (city.fireFunding + it).coerceIn(0, 100)) }
-            Stepper(GlyphMark(Glyph.Tree), stringResource(Res.string.parks_and_leisure), city.parkFunding, 10) { game.setFunding(parks = (city.parkFunding + it).coerceIn(0, 100)) }
-            Stepper(GlyphMark(Glyph.Cap), stringResource(Res.string.upkeep_schools), city.schoolFunding, 10) { game.setFunding(schools = (city.schoolFunding + it).coerceIn(0, 100)) }
-            Stepper(GlyphMark(Glyph.Cross), stringResource(Res.string.upkeep_health), city.healthFunding, 10) { game.setFunding(health = (city.healthFunding + it).coerceIn(0, 100)) }
-            Stepper(GlyphMark(Glyph.Wrench), stringResource(Res.string.emergency_repairs), city.reliefFunding, 25) { game.setFunding(relief = (city.reliefFunding + it).coerceIn(50, 200)) }
-            if (s.tolls > 0 || city.anyTolls) {
-                StepperRow(GlyphMark(Glyph.Bridge), stringResource(Res.string.toll_rate), stringResource(Res.string.value_cents, city.tollRate), { game.setTollRate(city.tollRate + it) }, 5)
+            Stepper(GlyphMark(Glyph.Star), stringResource(Res.string.police_station), s.policeFunding, 10) { game.setFunding(police = (city.policeFunding + it).coerceIn(0, 100)) }
+            Stepper(GlyphMark(Glyph.Flame), stringResource(Res.string.fire_station), s.fireFunding, 10) { game.setFunding(fire = (city.fireFunding + it).coerceIn(0, 100)) }
+            Stepper(GlyphMark(Glyph.Tree), stringResource(Res.string.parks_and_leisure), s.parkFunding, 10) { game.setFunding(parks = (city.parkFunding + it).coerceIn(0, 100)) }
+            Stepper(GlyphMark(Glyph.Cap), stringResource(Res.string.upkeep_schools), s.schoolFunding, 10) { game.setFunding(schools = (city.schoolFunding + it).coerceIn(0, 100)) }
+            Stepper(GlyphMark(Glyph.Cross), stringResource(Res.string.upkeep_health), s.healthFunding, 10) { game.setFunding(health = (city.healthFunding + it).coerceIn(0, 100)) }
+            Stepper(GlyphMark(Glyph.Wrench), stringResource(Res.string.emergency_repairs), s.reliefFunding, 25) { game.setFunding(relief = (city.reliefFunding + it).coerceIn(50, 200)) }
+            if (s.tolled) {
+                StepperRow(GlyphMark(Glyph.Bridge), stringResource(Res.string.toll_rate), stringResource(Res.string.value_cents, s.tollRate), { game.setTollRate(city.tollRate + it) }, 5)
             }
         }
         Section(stringResource(Res.string.last_month), Glyph.Calendar) {
-            val income = listOfNotNull(
-                Triple(Glyph.Person, Res.string.tax_residential, s.residentialIncome),
-                Triple(Glyph.Crate, Res.string.tax_commercial, s.commercialIncome),
-                Triple(Glyph.Building, Res.string.tax_industrial, s.industrialIncome),
-                if (s.officeIncome > 0) Triple(Glyph.Briefcase, Res.string.income_offices, s.officeIncome) else null,
-                if (s.fareIncome > 0) Triple(Glyph.Bus, Res.string.income_fares, s.fareIncome) else null,
-                if (s.duesIncome + s.tollIncome > 0) Triple(Glyph.Anchor, Res.string.income_dues, s.duesIncome + s.tollIncome) else null,
-                if (s.ordinanceIncome > 0) Triple(Glyph.Gavel, Res.string.ordinance_cost, s.ordinanceIncome) else null,
-                if (s.neighbourIncome > 0) Triple(Glyph.Arrows, Res.string.income_next_door, s.neighbourIncome) else null,
-                if (s.tradeIncome > 0) Triple(Glyph.Crate, Res.string.income_trade, s.tradeIncome) else null,
-            )
-            val upkeep = listOfNotNull(
-                Triple(Glyph.Road, Res.string.upkeep_roads, s.roadUpkeep),
-                if (s.railUpkeep > 0) Triple(Glyph.Rail, Res.string.upkeep_rail, s.railUpkeep) else null,
-                if (s.waterUpkeep > 0) Triple(Glyph.Drop, Res.string.upkeep_water, s.waterUpkeep) else null,
-                if (s.floodCost > 0) Triple(Glyph.Rain, Res.string.upkeep_flood, s.floodCost) else null,
-                Triple(Glyph.Bolt, Res.string.upkeep_power, s.powerUpkeep),
-                Triple(Glyph.Star, Res.string.police_station, s.policeUpkeep),
-                Triple(Glyph.Flame, Res.string.fire_station, s.fireUpkeep),
-                Triple(Glyph.Tree, Res.string.parks_and_leisure, s.parkUpkeep),
-                if (s.schoolUpkeep > 0) Triple(Glyph.Cap, Res.string.upkeep_schools, s.schoolUpkeep) else null,
-                if (s.healthUpkeep > 0) Triple(Glyph.Cross, Res.string.upkeep_health, s.healthUpkeep) else null,
-                if (s.repairCost > 0) Triple(Glyph.Wrench, Res.string.upkeep_repairs, s.repairCost) else null,
-                if (s.transitUpkeep > 0) Triple(Glyph.Tram, Res.string.upkeep_transit, s.transitUpkeep) else null,
-                if (s.environmentUpkeep > 0) Triple(Glyph.Bin, Res.string.upkeep_garbage, s.environmentUpkeep) else null,
-                if (s.disasterCost > 0) Triple(Glyph.Warn, Res.string.upkeep_disasters, s.disasterCost) else null,
-                if (s.phoneUpkeep > 0) Triple(Glyph.Phone, Res.string.upkeep_phone, s.phoneUpkeep) else null,
-                if (s.portUpkeep > 0) Triple(Glyph.Anchor, Res.string.upkeep_ports, s.portUpkeep) else null,
-                if (s.neighbourCost > 0) Triple(Glyph.Arrows, Res.string.upkeep_next_door, s.neighbourCost) else null,
-                if (s.ordinanceCost > 0) Triple(Glyph.Gavel, Res.string.ordinance_cost, s.ordinanceCost) else null,
-                if (s.civicUpkeep > 0) Triple(Glyph.Civic, Res.string.upkeep_civic, s.civicUpkeep) else null,
-                if (s.bondCost > 0) Triple(Glyph.Coins, Res.string.bonds, s.bondCost) else null,
-            )
             // Every bar against the biggest, in or out.
-            val most = maxOf(1L, (income + upkeep).maxOf { it.third })
-            for ((g, label, amount) in income) MoneyBar(g, stringResource(label), amount, most, c.good)
+            val most = maxOf(1L, (s.moneyIn + s.moneyOut).maxOf { it.third })
+            for ((g, label, amount) in s.moneyIn) MoneyBar(g, stringResource(label), amount, most, c.good)
             Divider()
-            for ((g, label, amount) in upkeep) MoneyBar(g, stringResource(label), -amount, most, c.bad)
+            for ((g, label, amount) in s.moneyOut) MoneyBar(g, stringResource(label), -amount, most, c.bad)
             Divider()
-            val net = s.income - s.upkeep
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(Res.string.net), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text(moneyText(net), color = if (net < 0) c.bad else c.good, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(moneyText(s.net), color = if (s.net < 0) c.bad else c.good, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
-            val next = city.nextMonth()
-            Text(stringResource(Res.string.next_month, moneyText(next)), color = c.textDim, fontSize = 13.sp)
+            Text(stringResource(Res.string.next_month, moneyText(s.nextMonth)), color = c.textDim, fontSize = 13.sp)
         }
         @Composable
         fun mw(kw: Long) = stringResource(Res.string.megawatts, groupThousands((kw + 500) / 1000))
@@ -681,8 +731,8 @@ fun BudgetWindow(game: GameState, onClose: () -> Unit, onOrdinances: () -> Unit 
         // What the town's businesses trade. The town's own money is above.
         if (s.exportValue > 0 || s.importValue > 0) {
             Section(stringResource(Res.string.trade), Glyph.Crate) {
-                val from = s.fromNeighbours.sum()
-                val to = s.toNeighbours.sum()
+                val from = s.goodsFrom
+                val to = s.goodsTo
                 StatGrid(
                     listOfNotNull(
                         StatItem(Glyph.Arrows, stringResource(Res.string.trade_out), moneyText(s.exportValue)),
@@ -705,13 +755,11 @@ fun BudgetWindow(game: GameState, onClose: () -> Unit, onOrdinances: () -> Unit 
 @Composable
 fun DemandWindow(game: GameState, onClose: () -> Unit) {
     val c = Infill.colors
-    game.revision
     val city = game.city
-    val s = city.stats
+    val s = figures(game, read = ::DemandFigures)
     fun n(v: Int) = groupThousands(v.toLong())
-    Window(Res.string.demand, onClose, Glyph.Zone, help = "zones-and-growth") {
-        for (z in city.demandParts()) {
-            if (!city.allowsZone(z.zone)) continue
+    Window(Res.string.demand, onClose, Glyph.Zone, help = "zones-and-growth", columns = MOST_COLUMNS) {
+        for (z in s.zones) {
             val kind = ZoneKind.entries.first { it.zone == z.zone }
             val homes = z.zone == com.rm.infill.sim.Zone.RESIDENTIAL
             @Composable
@@ -748,11 +796,11 @@ fun DemandWindow(game: GameState, onClose: () -> Unit) {
                 val tax = stringResource(Res.string.tax)
                 when (z.zone) {
                     com.rm.infill.sim.Zone.RESIDENTIAL ->
-                        Stepper(GlyphMark(Glyph.Coins), tax, city.residentialTax, 1) { game.setTaxes(r = (city.residentialTax + it).coerceIn(0, city.maxTax())) }
+                        Stepper(GlyphMark(Glyph.Coins), tax, s.residentialTax, 1) { game.setTaxes(r = (city.residentialTax + it).coerceIn(0, city.maxTax())) }
                     com.rm.infill.sim.Zone.COMMERCIAL, com.rm.infill.sim.Zone.OFFICE ->
-                        Stepper(GlyphMark(Glyph.Coins), tax, city.commercialTax, 1) { game.setTaxes(c = (city.commercialTax + it).coerceIn(0, city.maxTax())) }
+                        Stepper(GlyphMark(Glyph.Coins), tax, s.commercialTax, 1) { game.setTaxes(c = (city.commercialTax + it).coerceIn(0, city.maxTax())) }
                     else ->
-                        Stepper(GlyphMark(Glyph.Coins), tax, city.industrialTax, 1) { game.setTaxes(i = (city.industrialTax + it).coerceIn(0, city.maxTax())) }
+                        Stepper(GlyphMark(Glyph.Coins), tax, s.industrialTax, 1) { game.setTaxes(i = (city.industrialTax + it).coerceIn(0, city.maxTax())) }
                 }
                 // Shops and offices share a rate, and so do works and farms.
                 when (z.zone) {
@@ -763,13 +811,13 @@ fun DemandWindow(game: GameState, onClose: () -> Unit) {
                     else -> null
                 }?.let { Text(stringResource(it), color = c.textDim, fontSize = 12.sp) }
                 // What's stopping it growing, as the advice line has it.
-                for (a in city.advice.filter { it.zone == z.zone }) {
+                for (a in s.advice.filter { it.zone == z.zone }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlyphIcon(adviceGlyph(a.kind), c.warn, Modifier.size(16.dp))
                         Text(adviceText(a), color = c.text, fontSize = 13.sp)
                     }
                 }
-                if (homes && city.needsWayIn()) {
+                if (homes && s.needsWayIn) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlyphIcon(Glyph.Road, c.warn, Modifier.size(16.dp))
                         Text(stringResource(Res.string.advice_no_way_in), color = c.text, fontSize = 13.sp)
@@ -777,7 +825,7 @@ fun DemandWindow(game: GameState, onClose: () -> Unit) {
                 }
             }
         }
-        if (city.allowsZone(com.rm.infill.sim.Zone.MIXED)) {
+        if (s.mixed) {
             Section(stringResource(Res.string.zone_mixed)) {
                 Text(stringResource(Res.string.demand_mixed), color = c.textDim, fontSize = 13.sp)
             }
@@ -789,9 +837,9 @@ fun DemandWindow(game: GameState, onClose: () -> Unit) {
                     StatItem(Glyph.Briefcase, stringResource(Res.string.jobs_spare), n(s.vacant)),
                     StatItem(Glyph.Tag, stringResource(Res.string.empty_homes), n(s.emptyHomes)),
                     StatItem(Glyph.Arrows, stringResource(Res.string.moved_in), n(s.movedIn)),
-                    StatItem(Glyph.Road, stringResource(Res.string.way_in), stringResource(if (city.wayInNow) Res.string.way_in_open else Res.string.way_in_none), tone = if (city.wayInNow) Tone.Good else Tone.Bad),
+                    StatItem(Glyph.Road, stringResource(Res.string.way_in), stringResource(if (s.wayIn) Res.string.way_in_open else Res.string.way_in_none), tone = if (s.wayIn) Tone.Good else Tone.Bad),
                     // Parks, sport and culture near home, against what people expect in the year.
-                    city.leisureExpected().let { e ->
+                    s.leisureExpected.let { e ->
                         StatItem(Glyph.Tree, stringResource(Res.string.label_leisure), stringResource(Res.string.leisure_value, s.leisure, e), s.leisure / 100f,
                             when { s.leisure >= e -> Tone.Good; s.leisure + 10 >= e -> Tone.Warn; else -> Tone.Bad })
                     },
@@ -911,25 +959,25 @@ private val SERIES = listOf(
 @Composable
 fun GraphsWindow(game: GameState, onClose: () -> Unit) {
     val c = Infill.colors
-    game.revision
-    val history = game.city.history
     var series by remember { mutableStateOf(Series.Population) }
     // The last twenty years month by month, or every year since the start.
     var allYears by remember { mutableStateOf(false) }
+    val s = figures(game, series, allYears) { GraphFigures(it, series, allYears) }
     // With the window wide and short, the graph sits beside its buttons so both are seen at once.
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val beside = graphBeside(maxWidth, maxHeight)
+        val shape = graphShape(maxWidth, maxHeight, docked = LocalDock.current?.docked == true)
+        val beside = shape.beside
         val picks: @Composable () -> Unit = {
-            if (history.yearsKept >= 2) {
+            if (s.firstYear != null) {
                 Chips(listOf(false, true), allYears, {
-                    if (it) stringResource(Res.string.graph_all, history.yearAt(0)) else stringResource(Res.string.graph_recent)
+                    if (it) stringResource(Res.string.graph_all, s.firstYear) else stringResource(Res.string.graph_recent)
                 }) { allYears = it }
             }
             // Rows of four, so they fit an upright phone.
             for (row in SERIES.chunked(4)) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for ((s, name, glyph) in row) {
-                        val on = s == series
+                    for ((of, name, glyph) in row) {
+                        val on = of == series
                         // A name over two lines sits closer than the text's usual spacing.
                         var wrapped by remember(name) { mutableStateOf(false) }
                         Column(
@@ -938,7 +986,7 @@ fun GraphsWindow(game: GameState, onClose: () -> Unit) {
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (on) c.accent else c.button)
-                                .selectable(selected = on, role = Role.Tab) { series = s }
+                                .selectable(selected = on, role = Role.Tab) { series = of }
                                 .padding(vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -953,15 +1001,11 @@ fun GraphsWindow(game: GameState, onClose: () -> Unit) {
             }
         }
         val chart: @Composable () -> Unit = {
-            val yearly = allYears && history.yearsKept >= 2
-            if (history.count < 2) {
+            if (s.values.size < 2) {
                 Text(stringResource(Res.string.no_history), color = c.textDim, fontSize = 14.sp)
             } else {
-                val values = if (yearly) history.yearValues(series) else history.values(series)
+                val values = s.values
                 val months = stringArrayResource(Res.array.month_short)
-                // Where each point falls, in months since 1900, for the eras' lines.
-                val at = if (yearly) LongArray(values.size) { history.yearAt(it) * 12L + 11 }
-                else LongArray(values.size) { history.dateOf(it).let { (y, m) -> y * 12L + m } }
                 val top = values.max()
                 val money = series == Series.Funds || series == Series.Income || series == Series.Upkeep
                 Row(Modifier.fillMaxWidth()) {
@@ -969,26 +1013,20 @@ fun GraphsWindow(game: GameState, onClose: () -> Unit) {
                     Text(shownText(values.last(), money), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 // Each era's arrival on the chart, with its name.
-                val eras = game.city.chronicle.filter { it.event.kind == EventKind.EraArrived }.mapNotNull { t ->
-                    val month = t.year * 12L + t.month
-                    if (month <= at.first() || month > at.last()) null
-                    else ((month - at.first()).toFloat() / (at.last() - at.first())) to stringResource(eraName(t.event.era ?: return@mapNotNull null))
-                }
-                LineChart(values, c.accent, c.chromeEdge, Modifier.fillMaxWidth().height(180.dp), eras, c.textDim)
+                val eras = s.eras.map { (share, era) -> share to stringResource(eraName(era)) }
+                LineChart(values, c.accent, c.chromeEdge, Modifier.fillMaxWidth().height(shape.chart), eras, c.textDim)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (yearly) {
-                        Text(history.yearAt(0).toString(), color = c.textDim, fontSize = 12.sp)
-                        Text(history.yearAt(history.yearsKept - 1).toString(), color = c.textDim, fontSize = 12.sp)
-                    } else {
-                        val (y0, m0) = history.dateOf(0)
-                        val (y1, m1) = history.dateOf(history.count - 1)
-                        Text(stringResource(Res.string.date, months.getOrElse(m0) { "" }, y0), color = c.textDim, fontSize = 12.sp)
-                        Text(stringResource(Res.string.date, months.getOrElse(m1) { "" }, y1), color = c.textDim, fontSize = 12.sp)
+                    for (month in listOf(s.at.first(), s.at.last())) {
+                        val year = (month / 12).toInt()
+                        Text(
+                            if (s.yearly) year.toString() else stringResource(Res.string.date, months.getOrElse((month % 12).toInt()) { "" }, year),
+                            color = c.textDim, fontSize = 12.sp,
+                        )
                     }
                 }
             }
         }
-        Window(Res.string.graphs, onClose, Glyph.Arrows, help = "the-towns-story", maxWidth = if (beside) GRAPHS_WIDE else WINDOW_WIDTH) {
+        Window(Res.string.graphs, onClose, Glyph.Arrows, help = "the-towns-story", maxWidth = shape.window) {
             if (beside) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.width(GRAPH_PICKS.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { picks() }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { chart() }
@@ -1062,31 +1100,32 @@ private val VISITOR_COLOURS = listOf(Color(0xFF8A8F98), Color(0xFF8E44AD), Color
 @Composable
 fun PeopleWindow(game: GameState, onGraphs: () -> Unit, onOpinion: () -> Unit, onClose: () -> Unit) {
     val c = Infill.colors
-    game.revision
-    val s = game.city.stats
+    val s = figures(game, read = ::PeopleFigures)
     fun n(v: Int) = groupThousands(v.toLong())
-    Window(Res.string.people, onClose, Glyph.Person, help = "people") {
-        StatGrid(
-            listOfNotNull(
-                StatItem(Glyph.Person, stringResource(Res.string.population), n(s.population)),
-                StatItem(Glyph.Check, stringResource(Res.string.approval), stringResource(Res.string.percent, game.city.approval), game.city.approval / 100f, toneOf(game.city.approval, 60, 40)),
-                StatItem(Glyph.Cross, stringResource(Res.string.health), healthWord(s.health).replaceFirstChar { it.uppercase() }, s.health / 100f, toneOf(s.health, 65, 45)),
-                StatItem(Glyph.Briefcase, stringResource(Res.string.label_unemployed), stringResource(Res.string.percent, s.unemployment), s.unemployment / 100f, when { s.unemployment >= 15 -> Tone.Bad; s.unemployment >= 7 -> Tone.Warn; else -> Tone.Good }),
-                if (s.commute > 0) StatItem(Glyph.Car, stringResource(Res.string.label_commute), stringResource(Res.string.value_minutes, s.commute)) else null,
-                // Over the border to the neighbours and back, for a town in a region.
-                if (s.commutersOut > 0) StatItem(Glyph.Arrows, stringResource(Res.string.commuting_out), n(s.commutersOut)) else null,
-                if (s.commutersIn > 0) StatItem(Glyph.Arrows, stringResource(Res.string.commuting_in), n(s.commutersIn)) else null,
-                // Spending over the border, as the shoppers it takes.
-                if (s.shoppingOut > 0) StatItem(Glyph.Crate, stringResource(Res.string.shopping_out), n((s.shoppingOut * com.rm.infill.sim.Balance.RESIDENTS_PER_SHOP_JOB).toInt())) else null,
-                if (s.shoppingIn > 0) StatItem(Glyph.Crate, stringResource(Res.string.shopping_in), n((s.shoppingIn * com.rm.infill.sim.Balance.RESIDENTS_PER_SHOP_JOB).toInt())) else null,
-                StatItem(Glyph.Lights, stringResource(Res.string.traffic_flow), stringResource(Res.string.percent, s.flow), s.flow / 100f, toneOf(s.flow, 80, 50)),
-                if (s.emptyHomes > 0) StatItem(Glyph.Tag, stringResource(Res.string.empty_homes), n(s.emptyHomes)) else null,
-                if (s.pricedOut > 0) StatItem(Glyph.Coins, stringResource(Res.string.priced_out), n(s.pricedOut)) else null,
-                if (s.roughSleepers > 0) StatItem(Glyph.Person, stringResource(Res.string.rough_sleepers), n(s.roughSleepers), tone = Tone.Bad) else null,
-                if (s.sheltered > 0) StatItem(Glyph.Building, stringResource(Res.string.sheltered), n(s.sheltered)) else null,
-            ),
-        )
-        Actions(listOf(ActionItem(Glyph.Check, stringResource(Res.string.opinion), onClick = onOpinion), ActionItem(Glyph.Arrows, stringResource(Res.string.graphs), onClick = onGraphs)))
+    Window(Res.string.people, onClose, Glyph.Person, help = "people", columns = MOST_COLUMNS) {
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            StatGrid(
+                listOfNotNull(
+                    StatItem(Glyph.Person, stringResource(Res.string.population), n(s.population)),
+                    StatItem(Glyph.Check, stringResource(Res.string.approval), stringResource(Res.string.percent, s.approval), s.approval / 100f, toneOf(s.approval, 60, 40)),
+                    StatItem(Glyph.Cross, stringResource(Res.string.health), healthWord(s.health).replaceFirstChar { it.uppercase() }, s.health / 100f, toneOf(s.health, 65, 45)),
+                    StatItem(Glyph.Briefcase, stringResource(Res.string.label_unemployed), stringResource(Res.string.percent, s.unemployment), s.unemployment / 100f, when { s.unemployment >= 15 -> Tone.Bad; s.unemployment >= 7 -> Tone.Warn; else -> Tone.Good }),
+                    if (s.commute > 0) StatItem(Glyph.Car, stringResource(Res.string.label_commute), stringResource(Res.string.value_minutes, s.commute)) else null,
+                    // Over the border to the neighbours and back, for a town in a region.
+                    if (s.commutersOut > 0) StatItem(Glyph.Arrows, stringResource(Res.string.commuting_out), n(s.commutersOut)) else null,
+                    if (s.commutersIn > 0) StatItem(Glyph.Arrows, stringResource(Res.string.commuting_in), n(s.commutersIn)) else null,
+                    // Spending over the border, as the shoppers it takes.
+                    if (s.shoppingOut > 0) StatItem(Glyph.Crate, stringResource(Res.string.shopping_out), n((s.shoppingOut * com.rm.infill.sim.Balance.RESIDENTS_PER_SHOP_JOB).toInt())) else null,
+                    if (s.shoppingIn > 0) StatItem(Glyph.Crate, stringResource(Res.string.shopping_in), n((s.shoppingIn * com.rm.infill.sim.Balance.RESIDENTS_PER_SHOP_JOB).toInt())) else null,
+                    StatItem(Glyph.Lights, stringResource(Res.string.traffic_flow), stringResource(Res.string.percent, s.flow), s.flow / 100f, toneOf(s.flow, 80, 50)),
+                    if (s.emptyHomes > 0) StatItem(Glyph.Tag, stringResource(Res.string.empty_homes), n(s.emptyHomes)) else null,
+                    if (s.pricedOut > 0) StatItem(Glyph.Coins, stringResource(Res.string.priced_out), n(s.pricedOut)) else null,
+                    if (s.roughSleepers > 0) StatItem(Glyph.Person, stringResource(Res.string.rough_sleepers), n(s.roughSleepers), tone = Tone.Bad) else null,
+                    if (s.sheltered > 0) StatItem(Glyph.Building, stringResource(Res.string.sheltered), n(s.sheltered)) else null,
+                ),
+            )
+            Actions(listOf(ActionItem(Glyph.Check, stringResource(Res.string.opinion), onClick = onOpinion), ActionItem(Glyph.Arrows, stringResource(Res.string.graphs), onClick = onGraphs)))
+        }
         Section(stringResource(Res.string.label_ages), Glyph.Hourglass) {
             BarWithKey(listOf(Triple(stringResource(Res.string.children), s.children, AGES[0]), Triple(stringResource(Res.string.adults), s.adults, AGES[1]), Triple(stringResource(Res.string.elderly), s.elderly, AGES[2])))
         }
@@ -1144,13 +1183,11 @@ fun PeopleWindow(game: GameState, onGraphs: () -> Unit, onOpinion: () -> Unit, o
             )
         }
         Section(stringResource(Res.string.climate), Glyph.Heat) {
-            val city = game.city
-            val warming = city.warming
             StatGrid(
                 listOfNotNull(
-                    StatItem(Glyph.Heat, stringResource(Res.string.label_warming), stringResource(Res.string.value_degrees, tenths(warming)), minOf(1f, warming / 30f), toneOf(30 - warming, 20, 10)),
-                    StatItem(Glyph.Flame, stringResource(Res.string.label_heat_waves), n(city.heatWavesLastYear)),
-                    StatItem(Glyph.Rain, stringResource(Res.string.label_floods), n(city.floodsLastYear)),
+                    StatItem(Glyph.Heat, stringResource(Res.string.label_warming), stringResource(Res.string.value_degrees, tenths(s.warming)), minOf(1f, s.warming / 30f), toneOf(30 - s.warming, 20, 10)),
+                    StatItem(Glyph.Flame, stringResource(Res.string.label_heat_waves), n(s.heatWavesLastYear)),
+                    StatItem(Glyph.Rain, stringResource(Res.string.label_floods), n(s.floodsLastYear)),
                     StatItem(Glyph.Smoke, stringResource(Res.string.label_carbon), stringResource(Res.string.value_tonnes, groupThousands(s.carbon)), wide = true),
                 ),
             )
@@ -1234,26 +1271,28 @@ fun EraWindow(game: GameState, era: Era, onChronicle: () -> Unit, onClose: () ->
     val c = Infill.colors
     game.revision
     val city = game.city
-    Window(eraName(era), onClose, Glyph.Calendar, help = "eras") {
-        Text(stringResource(eraLine(era)), color = c.text, fontSize = 15.sp)
+    Window(eraName(era), onClose, Glyph.Calendar, help = "eras", columns = 2) {
+        Text(stringResource(eraLine(era)), color = c.text, fontSize = 15.sp, modifier = Modifier.spanColumns())
         if (era == city.era) ChallengeSection(city)
         // The town as the era began, beside how it was when the one before it did.
         val shots = city.snapshots
         val now = shots.lastOrNull { it.era == era }
         val then = now?.let { n -> shots.getOrNull(shots.indexOf(n) - 1) }
-        if (now != null) {
-            Section(stringResource(Res.string.era_then_and_now), Glyph.Calendar) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (shot in listOfNotNull(then, now)) {
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TownPicture(shot.tiles, city.map.width, Modifier.fillMaxWidth())
-                            Text(shot.year.toString(), color = c.textDim, fontSize = 12.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            if (now != null) {
+                Section(stringResource(Res.string.era_then_and_now), Glyph.Calendar) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (shot in listOfNotNull(then, now)) {
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TownPicture(shot.tiles, city.map.width, Modifier.fillMaxWidth())
+                                Text(shot.year.toString(), color = c.textDim, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
             }
+            TextButton(stringResource(Res.string.chronicle), false, onChronicle)
         }
-        TextButton(stringResource(Res.string.chronicle), false, onChronicle)
         // What it brings: in the township, only what comes after the start.
         fun brought(year: Int, of: Era = Era.of(year)) = of == era && (era != Era.TOWNSHIP || year > Era.TOWNSHIP.year)
         val brings = buildList {
@@ -1273,11 +1312,11 @@ fun EraWindow(game: GameState, era: Era, onChronicle: () -> Unit, onClose: () ->
         }
         if (brings.isNotEmpty()) {
             Section(stringResource(Res.string.era_brings), Glyph.Plus) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                EraGrid {
                     for ((name, icon) in brings) {
-                        Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             ChoiceTile(LocalAtlas.current, icon, name, false, 52.dp, null)
-                            Text(name, color = c.textDim, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                            Text(name, color = c.textDim, fontSize = 11.sp, letterSpacing = 0.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                         }
                     }
                 }
@@ -1297,6 +1336,25 @@ fun EraWindow(game: GameState, era: Era, onChronicle: () -> Unit, onClose: () ->
                     GoalRow(if (city.legacyMet and (1 shl k) != 0 && !goal.met) Goal(goal.kind, goal.need, goal.need) else goal)
                 }
             }
+        }
+    }
+}
+
+/** Tiles all one width in rows, see [eraTiles]. */
+@Composable
+private fun EraGrid(content: @Composable () -> Unit) = Layout(content) { measurables, constraints ->
+    val room = if (constraints.hasBoundedWidth) constraints.maxWidth else WINDOW_WIDTH.roundToPx()
+    val tiles = eraTiles(room.toDp())
+    val width = tiles.width.toPx().toInt()
+    val step = width + tiles.gap.toPx().toInt()
+    val across = maxOf(1, (room + step - width) / step)
+    val rows = measurables.map { it.measure(Constraints.fixedWidth(width)) }.chunked(across)
+    val between = 8.dp.roundToPx()
+    layout(room, rows.sumOf { row -> row.maxOf { it.height } } + between * maxOf(0, rows.size - 1)) {
+        var y = 0
+        for (row in rows) {
+            row.forEachIndexed { k, tile -> tile.placeRelative(k * step, y) }
+            y += row.maxOf { it.height } + between
         }
     }
 }
@@ -1433,7 +1491,7 @@ fun LinesWindow(game: GameState, onClose: () -> Unit) {
     val c = Infill.colors
     game.revision
     val city = game.city
-    Window(Res.string.lines, onClose, Glyph.Route, help = "transit-and-rail") {
+    Window(Res.string.lines, onClose, Glyph.Route, help = "transit-and-rail", columns = MOST_COLUMNS) {
         if (city.lines.isEmpty()) Text(stringResource(Res.string.no_lines), color = c.textDim, fontSize = 14.sp)
         var buses = 0
         var trams = 0
@@ -1475,7 +1533,7 @@ fun DistrictsWindow(game: GameState, onClose: () -> Unit) {
     val c = Infill.colors
     game.revision
     val city = game.city
-    Window(Res.string.districts, onClose, Glyph.District, help = "districts") {
+    Window(Res.string.districts, onClose, Glyph.District, help = "districts", columns = MOST_COLUMNS) {
         if (city.districts.isEmpty()) Text(stringResource(Res.string.no_districts), color = c.textDim, fontSize = 14.sp)
         for (d in city.districts) {
             fun set(change: (com.rm.infill.sim.District) -> Unit) {
@@ -1655,7 +1713,7 @@ fun OrdinancesWindow(game: GameState, onClose: () -> Unit) {
     val c = Infill.colors
     game.revision
     val city = game.city
-    Window(Res.string.ordinances, onClose, Glyph.Gavel, help = "ordinances") {
+    Window(Res.string.ordinances, onClose, Glyph.Gavel, help = "ordinances", columns = MOST_COLUMNS) {
         for (t in Topic.entries) {
             val laws = Ordinance.entries.filter { it.topic == t && (it.until == null || city.year <= it.until!!) }
             if (laws.isEmpty()) continue

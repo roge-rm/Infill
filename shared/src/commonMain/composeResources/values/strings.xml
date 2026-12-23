@@ -79,6 +79,8 @@
     <string name="inspect_zone_commercial">Zoned commercial</string>
     <string name="inspect_zone_industrial">Zoned industrial</string>
     <string name="close">Close</string>
+    <string name="window_wide">Open wide</string>
+    <string name="window_dock">Dock at the side</string>
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
     <string name="nothing_to_undo">Nothing to undo</string>

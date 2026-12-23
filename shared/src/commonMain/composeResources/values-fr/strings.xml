@@ -78,6 +78,8 @@
     <string name="inspect_zone_commercial">Zonage commercial</string>
     <string name="inspect_zone_industrial">Zonage industriel</string>
     <string name="close">Fermer</string>
+    <string name="window_wide">Ouvrir en grand</string>
+    <string name="window_dock">Placer sur le côté</string>
     <string name="undo">Annuler</string>
     <string name="redo">Rétablir</string>
     <string name="nothing_to_undo">Rien à annuler</string>

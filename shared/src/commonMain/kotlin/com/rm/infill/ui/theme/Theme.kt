@@ -55,12 +55,14 @@ fun InfillTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -
     CompositionLocalProvider(LocalInfillColors provides c) {
         MaterialTheme(colorScheme = scheme) {
             // Everything pressable keeps its ripple, and shows a ring when the keys have it.
-            CompositionLocalProvider(LocalIndication provides FocusRing(c.accent), content = content)
+            CompositionLocalProvider(LocalIndication provides focusRing(c.accent), content = content)
         }
     }
 }
 
 /** The ripple on a press, and a ring in [colour] round whatever the keyboard has focused. */
+fun focusRing(colour: Color): IndicationNodeFactory = FocusRing(colour)
+
 private class FocusRing(private val colour: Color) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = FocusRingNode(interactionSource, colour)
     override fun equals(other: Any?) = other is FocusRing && other.colour == colour

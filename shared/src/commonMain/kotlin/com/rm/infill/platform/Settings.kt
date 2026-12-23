@@ -62,6 +62,16 @@ class Settings(private val store: Platform) {
             store.setSetting(TOOL_SIDE, v.name)
         }
 
+    private var wideWindowsState by mutableStateOf(store.setting(WIDE_WINDOWS) == "1")
+
+    /** On a large screen, the windows that can dock open wide over the map. */
+    var wideWindows: Boolean
+        get() = wideWindowsState
+        set(v) {
+            wideWindowsState = v
+            store.setSetting(WIDE_WINDOWS, if (v) "1" else null)
+        }
+
     private var languageState by mutableStateOf(store.setting(LANGUAGE)?.takeIf { it in LANGUAGES } ?: "")
 
     /** The language the game is in, as a code like "en", or empty for the phone's own. */
@@ -256,6 +266,7 @@ class Settings(private val store: Platform) {
         private const val DISASTERS = "disasters"
         private const val DAY_DOLLARS = "day_dollars"
         private const val TOOL_SIDE = "tool_side"
+        private const val WIDE_WINDOWS = "wide_windows"
         private const val KEYS = "keys"
         private const val PAD = "pad"
         private const val PAD_SCHEME = "pad_scheme"

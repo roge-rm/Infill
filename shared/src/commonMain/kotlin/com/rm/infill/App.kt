@@ -1,9 +1,27 @@
 package com.rm.infill
 
+import androidx.compose.ui.platform.LocalWindowInfo
 import com.rm.infill.platform.simDispatcher
 import com.rm.infill.sim.AdviceKind
 import com.rm.infill.sim.Advice
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.unit.LayoutDirection
 import com.rm.infill.ui.WindowTab
+import com.rm.infill.ui.SidePanel
+import com.rm.infill.ui.SidePanels
+import com.rm.infill.ui.Dock
+import com.rm.infill.ui.LocalDock
+import com.rm.infill.ui.DOCK_WIDTH
+import com.rm.infill.ui.DOCK_GAP
+import com.rm.infill.ui.windowsDock
+import com.rm.infill.ui.dockSize
+import com.rm.infill.ui.RAIL_ROOM
+import com.rm.infill.ui.TRAY_SHARE
+import com.rm.infill.ui.trayClearsRail
+import com.rm.infill.ui.trayWidth
+import com.rm.infill.ui.LocalTrayRoom
 import com.rm.infill.ui.ChronicleWindow
 import com.rm.infill.ui.EdgeLinkWindow
 import com.rm.infill.sim.Balance
@@ -55,6 +73,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import com.rm.infill.ui.LocalKeyboardPlay
+import com.rm.infill.ui.LocalPlayedByKeys
 import com.rm.infill.ui.HelpWindow
 import com.rm.infill.platform.Settings
 import com.rm.infill.platform.ThemeChoice
@@ -282,6 +301,7 @@ import kotlinx.coroutines.launch
 import com.rm.infill.ui.PadButton
 import com.rm.infill.ui.PadListener
 import com.rm.infill.ui.ScreenShape
+import com.rm.infill.ui.figures
 import com.rm.infill.ui.StatusStrip
 import com.rm.infill.ui.Tool
 import com.rm.infill.ui.ToolBar
@@ -361,6 +381,7 @@ fun App() {
                 LocalDensity provides remember(base, settings.uiScale, settings.language) { ScaledDensity(base.density * settings.uiScale, base.fontScale) },
                 LocalHelp provides { section -> help = HelpAt(section) },
                 LocalKeyboardPlay provides keyboardPlay,
+                LocalPlayedByKeys provides remember { { keyboardPlay } },
             ) {
                 PadMoves(settings) { keyboardPlay = true }
                 Box(
@@ -918,7 +939,9 @@ private fun GameScreen(
         var roadPipes by remember { mutableStateOf(false) }
         var speed by remember { mutableIntStateOf(1) }
         var drag by remember { mutableStateOf<ToolDrag?>(null) }
-        var inspected by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+        // The windows that dock beside the map on a large screen, and Inspect, which docks with them.
+        val panels = remember { SidePanels() }
+        var inspected by panels::inspected
         // The keyboard's cursor on the map, there once a key has moved it, gone at the next touch or click.
         var cursor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
         var message by notice
@@ -935,18 +958,13 @@ private fun GameScreen(
         var waterTab by remember { mutableStateOf(WaterGroup.Supply) }
         var viewTab by remember { mutableStateOf(ViewGroup.Town) }
         var stripSize by remember { mutableStateOf(IntSize.Zero) }
-        var budgetOpen by remember { mutableStateOf(false) }
         var ordinancesOpen by remember { mutableStateOf(false) }
         var chronicleOpen by remember { mutableStateOf(false) }
         // A road reaching the edge of the map, waiting on whether it leads out of town.
         var edgeAsk by remember { mutableStateOf<Action.BuildRoad?>(null) }
-        var graphsOpen by remember { mutableStateOf(false) }
-        var peopleOpen by remember { mutableStateOf(false) }
-        var opinionOpen by remember { mutableStateOf(false) }
         // Whether the budget's been opened since the town was opened, for the guide.
         var budgetSeen by remember { mutableStateOf(false) }
-        LaunchedEffect(budgetOpen) { if (budgetOpen) budgetSeen = true }
-        var demandOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(SidePanel.Budget in panels.open) { if (SidePanel.Budget in panels.open) budgetSeen = true }
         var eraShown by remember { mutableStateOf<Era?>(null) }
         var paused by remember { mutableStateOf(true) }
         val keys = remember { KeyInput() }
@@ -958,6 +976,14 @@ private fun GameScreen(
         // A button, a tray or a window over the map has the focus.
         var overFocused by remember { mutableStateOf(false) }
         var viewSize by remember { mutableStateOf(Size.Zero) }
+        // Whether the screen's large enough for windows to dock, and whether they do or are kept wide over the map.
+        val docks by remember(density) { derivedStateOf { windowsDock((viewSize.width / density).dp, (viewSize.height / density).dp) } }
+        val dockedPanel = if (docks && !settings.wideWindows) panels.open.lastOrNull() else null
+        val inspectDocked = docks && inspected != null && dockedPanel == null
+        // The docked panel has the focus.
+        var sideFocused by remember { mutableStateOf(false) }
+        val byKeys = LocalPlayedByKeys.current
+        LaunchedEffect(docks) { if (docks) panels.settle() }
         val atlas = rememberTileAtlas()
         // A town with nothing in it yet opens by the edge of the map, where its first street can start.
         LaunchedEffect(camera) {
@@ -1273,20 +1299,44 @@ private fun GameScreen(
             tell(game.redo()?.problem)
         }
 
+        // The other windows over the map.
+        fun othersOpen() = ordinancesOpen || chronicleOpen || edgeAsk != null || linesOpen || districtsOpen || eraShown != null
+        fun closeOthers() {
+            ordinancesOpen = false; chronicleOpen = false; edgeAsk = null; linesOpen = false; districtsOpen = false; eraShown = null
+        }
+
+        fun showPanel(p: SidePanel) {
+            // Not under a window that's still over the map.
+            if (docks) closeOthers()
+            panels.show(p, docks, keys = sideFocused && byKeys())
+        }
+
+        fun togglePanel(p: SidePanel) = if (p in panels.open) panels.close(p) else showPanel(p)
+
+        /** From a button in [from] to [to], in its place. */
+        fun switchPanel(from: SidePanel, to: SidePanel) {
+            val keys = sideFocused && byKeys()
+            panels.close(from)
+            panels.show(to, docks, keys)
+        }
+
         // Esc and the back button: let go of a drag, close what's open, put the tool down, then the menu.
         fun back() {
             // From the tool buttons or a tray, back to the map and no further.
-            val fromTools = overFocused
+            val fromTools = overFocused && !sideFocused
             // The keys come back to the map from wherever they were.
             runCatching { focus.requestFocus() }
+            val panelOver = panels.open.isNotEmpty() && dockedPanel == null
             when {
-                fromTools && drag == null && inspected == null && !choosingOverlay && !budgetOpen && !ordinancesOpen && !chronicleOpen && !opinionOpen && edgeAsk == null && !graphsOpen && !peopleOpen && !demandOpen &&
-                    !linesOpen && !districtsOpen && eraShown == null -> {}
-                budgetOpen || ordinancesOpen || chronicleOpen || opinionOpen || edgeAsk != null || graphsOpen || peopleOpen || demandOpen || linesOpen || districtsOpen || eraShown != null -> {
-                    budgetOpen = false; ordinancesOpen = false; chronicleOpen = false; opinionOpen = false; edgeAsk = null; graphsOpen = false; peopleOpen = false; demandOpen = false; linesOpen = false; districtsOpen = false; eraShown = null
+                fromTools && drag == null && (inspected == null || inspectDocked) && !choosingOverlay && !panelOver && !othersOpen() -> {}
+                // A docked panel stays when what's over it closes.
+                panelOver || othersOpen() -> {
+                    if (panelOver) panels.closeAll()
+                    closeOthers()
                 }
                 drag != null -> drag = null
                 choosingOverlay -> choosingOverlay = false
+                dockedPanel != null -> panels.closeAll()
                 inspected != null -> inspected = null
                 tool == Tool.Inspect -> onMenu()
                 else -> pick(Tool.Inspect)
@@ -1346,18 +1396,21 @@ private fun GameScreen(
             onToolMove = { x, y -> drag = drag?.to(x, y) },
             onToolUp = ::toolUp,
             onToolCancel = { drag = null },
-            onTap = { x, y -> cursor = null; if (tool == Tool.Inspect) inspected = x to y },
+            onTap = { x, y -> cursor = null; if (tool == Tool.Inspect) panels.inspect(x, y, docks) },
         )
 
         /** Pans just enough to keep tile [x], [y] a few tiles in from the edges of the view. */
         fun keepInView(x: Int, y: Int) {
             if (viewSize.width <= 0f) return
             val p = camera.tileToScreen(x + 0.5f, y + 0.5f, viewSize)
-            val mx = minOf(camera.tilePx * CURSOR_MARGIN, viewSize.width / 3f)
+            // In from a docked panel on either side.
+            val left = maxOf(0f, camera.aside * 2f)
+            val right = viewSize.width + minOf(0f, camera.aside * 2f)
+            val mx = minOf(camera.tilePx * CURSOR_MARGIN, (right - left) / 3f)
             val my = minOf(camera.tilePx * CURSOR_MARGIN, viewSize.height / 3f)
             val dx = when {
-                p.x < mx -> mx - p.x
-                p.x > viewSize.width - mx -> viewSize.width - mx - p.x
+                p.x < left + mx -> left + mx - p.x
+                p.x > right - mx -> right - mx - p.x
                 else -> 0f
             }
             val dy = when {
@@ -1371,7 +1424,7 @@ private fun GameScreen(
         /** Moves the cursor [dx], [dy] tiles, starting it in the middle of the view, and a drag's far end with it. */
         fun moveCursor(dx: Int, dy: Int) {
             val m = city.map
-            val (cx, cy) = cursor ?: (camera.centreX.toInt() to camera.centreY.toInt())
+            val (cx, cy) = cursor ?: (camera.sightX.toInt() to camera.centreY.toInt())
             val x = (cx + dx).coerceIn(0, m.width - 1)
             val y = (cy + dy).coerceIn(0, m.height - 1)
             cursor = x to y
@@ -1392,7 +1445,7 @@ private fun GameScreen(
             }
             val (x, y) = at
             if (tool == Tool.Inspect) {
-                inspected = x to y
+                panels.inspect(x, y, docks)
                 return
             }
             if (drag != null) {
@@ -1422,7 +1475,7 @@ private fun GameScreen(
                 if (KeyAction.PanLeft in keys.held) dx += step
                 if (KeyAction.PanRight in keys.held) dx -= step
                 if (dx != 0f || dy != 0f) camera.panBy(dx, dy)
-                val centre = Offset(viewSize.width / 2f, viewSize.height / 2f)
+                val centre = Offset(viewSize.width / 2f + camera.aside, viewSize.height / 2f)
                 // A zoom key or button stops a fling or a glide first.
                 if (KeyAction.ZoomIn in keys.held || KeyAction.ZoomOut in keys.held) camera.stop()
                 if (KeyAction.ZoomIn in keys.held) camera.zoomBy(1f + KEY_ZOOM * seconds, centre, viewSize)
@@ -1480,13 +1533,13 @@ private fun GameScreen(
             KeyAction.ToolTransit -> pick(Tool.Transit)
             KeyAction.ToolTraffic -> pick(Tool.Traffic)
             KeyAction.ToolDistricts -> if (city.allowsDistricts()) pick(Tool.Districts)
-            KeyAction.Budget -> budgetOpen = !budgetOpen
+            KeyAction.Budget -> togglePanel(SidePanel.Budget)
             KeyAction.Ordinances -> ordinancesOpen = !ordinancesOpen
             KeyAction.Chronicle -> chronicleOpen = !chronicleOpen
-            KeyAction.Opinion -> opinionOpen = !opinionOpen
-            KeyAction.Graphs -> graphsOpen = !graphsOpen
-            KeyAction.People -> peopleOpen = !peopleOpen
-            KeyAction.Demand -> demandOpen = !demandOpen
+            KeyAction.Opinion -> togglePanel(SidePanel.Opinion)
+            KeyAction.Graphs -> togglePanel(SidePanel.Graphs)
+            KeyAction.People -> togglePanel(SidePanel.People)
+            KeyAction.Demand -> togglePanel(SidePanel.Demand)
             KeyAction.NextOverlay -> overlay = Overlay.entries[(overlay.ordinal + 1) % Overlay.entries.size]
             KeyAction.Speed1 -> { speed = 0; paused = false }
             KeyAction.Speed2 -> { speed = 1; paused = false }
@@ -1512,8 +1565,22 @@ private fun GameScreen(
         }
 
         // The keys come back to the map whenever a window or panel over it closes, which takes the focus with it.
-        val anyOpen = windowOpen || budgetOpen || ordinancesOpen || chronicleOpen || opinionOpen || edgeAsk != null || graphsOpen || peopleOpen || demandOpen || linesOpen || districtsOpen || eraShown != null || inspected != null
-        LaunchedEffect(anyOpen) { if (!anyOpen) focus.requestFocus() }
+        // A docked panel leaves the map in play, so it doesn't count.
+        val sideShown = dockedPanel != null || inspectDocked
+        val covered = windowOpen || panels.open.isNotEmpty() && dockedPanel == null || othersOpen() || inspected != null && !inspectDocked
+        LaunchedEffect(covered) { if (!covered) focus.requestFocus() }
+        // And when a docked panel closes, or a click puts another in its place.
+        LaunchedEffect(dockedPanel, inspectDocked) { if (!covered && (!sideShown || !byKeys())) focus.requestFocus() }
+        // And when the button that had them goes away, unless its window keeps them.
+        val someFocus = mapFocused || overFocused
+        val screen = LocalWindowInfo.current
+        LaunchedEffect(someFocus, covered) {
+            if (someFocus || covered) return@LaunchedEffect
+            repeat(3) { withFrameNanos { } }
+            if (screen.isWindowFocused && !WindowTab.appFocused) focus.requestFocus()
+        }
+        // On a large screen a click on a button beside the map doesn't keep the keys from it.
+        val clicked by rememberUpdatedState { if (docks && !covered && overFocused) focus.requestFocus() }
 
         // A controller's buttons do on the map what they're set to, as keys do. Away from the map the
         // ways, Use and Back move about the buttons instead, and the rest still work while nothing's open.
@@ -1521,7 +1588,7 @@ private fun GameScreen(
             if (!pressed) return@PadListener keys.onPad(b, false, settings.pad) {}
             val pad = settings.padMap(Pad.shifted)
             if (!b.bindable) return@PadListener mapFocused
-            val free = !windowOpen && !anyOpen
+            val free = !covered
             if (!mapFocused && !overFocused && free) runCatching { focus.requestFocus() }
             else if (!mapFocused) {
                 val action = pad[b]
@@ -1600,6 +1667,15 @@ private fun GameScreen(
                     if (!it.hasFocus) keys.releaseAll()
                 }
                 .focusable()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            // Last, once the button has had the click.
+                            val e = awaitPointerEvent(PointerEventPass.Final)
+                            if (e.type == PointerEventType.Release) clicked()
+                        }
+                    }
+                }
                 .onPreviewKeyEvent { event ->
                     // With a button, a tray or a window focused, Tab, Enter and the arrows are theirs.
                     if (!mapFocused) return@onPreviewKeyEvent false
@@ -1661,10 +1737,90 @@ private fun GameScreen(
             val cameraDrop = with(LocalDensity.current) {
                 if (cameras.isEmpty()) 0.dp else ((topCameras.maxOf { it.bottom } - rowPx).coerceAtLeast(0f)).toDp()
             }
+            // The tools go down the side away from the camera, or the side the player picked; on the right with no camera on either side.
+            val cutout = WindowInsets.displayCutout
+            val dir = LocalLayoutDirection.current
+            val px = LocalDensity.current
+            val toolsRight = when (settings.toolSide) {
+                ToolSide.Left -> false
+                ToolSide.Right -> true
+                ToolSide.Auto -> when {
+                    cutout.getLeft(px, dir) > 0 -> true
+                    cutout.getRight(px, dir) > 0 -> false
+                    else -> true
+                }
+            }
+            // A docked panel is on the other side, and everything else keeps to the map that's left.
+            // On a low screen the tools reach up beside the strip and down beside the tray, so those keep clear of them too.
+            val beside = if (!sideShown) Modifier else {
+                val panel = DOCK_WIDTH + DOCK_GAP
+                val tools = if (screenHeight < RAIL_FULL.dp) RAIL_ROOM else 0.dp
+                Modifier.padding(start = if (toolsRight) panel else tools, end = if (toolsRight) tools else panel)
+            }
+            // The tray on a large screen can reach the tools at the side too, unless there's width to spare.
+            val besideTray = if (!layout.large) beside else {
+                val panel = if (sideShown) DOCK_WIDTH + DOCK_GAP else 0.dp
+                val tools = if (trayClearsRail(maxWidth - panel)) 0.dp else RAIL_ROOM
+                Modifier.padding(start = if (toolsRight) panel else tools, end = if (toolsRight) tools else panel)
+            }
+            val aside = if (!sideShown) 0f else with(px) {
+                val inset = WindowInsets.safeDrawing
+                val left = toolsRight == (dir == LayoutDirection.Ltr)
+                val taken = (DOCK_WIDTH + DOCK_GAP).toPx() + if (left) inset.getLeft(px, dir) else inset.getRight(px, dir)
+                (if (left) taken else -taken) / 2f
+            }
+            SideEffect { camera.aside = aside }
+            // The panels come right after the map, so Tab goes from it into a docked one and on to the bars.
+            val dock = remember(docks, dockedPanel != null, toolsRight) {
+                if (!docks) null
+                else Dock(dockedPanel != null, toolsRight, panels::takeKeys, { sideFocused = it }) { settings.wideWindows = !settings.wideWindows }
+            }
+            val panel: @Composable (SidePanel) -> Unit = { p ->
+                val close = { panels.close(p) }
+                // A place to look at is behind a window over the map, but in sight beside a docked one.
+                val look = { x: Int, y: Int -> if (dockedPanel == null) close(); camera.centreOn(x, y) }
+                when (p) {
+                    SidePanel.Budget -> BudgetWindow(game, close) { if (dockedPanel == null) close(); ordinancesOpen = true }
+                    SidePanel.Graphs -> GraphsWindow(game, close)
+                    SidePanel.People -> PeopleWindow(game, { switchPanel(p, SidePanel.Graphs) }, { switchPanel(p, SidePanel.Opinion) }, close)
+                    SidePanel.Opinion -> OpinionWindow(game, look, close)
+                    SidePanel.Demand -> DemandWindow(game, close)
+                }
+            }
+            if (docks) for (p in panels.open) key(p) {
+                // Wide, it goes over the bars, which come after it.
+                Box(Modifier.fillMaxSize().zIndex(if (dockedPanel != null) 0f else 1f)) {
+                    CompositionLocalProvider(LocalDock provides dock) { panel(p) }
+                }
+            }
+            val inspect: @Composable (Modifier) -> Unit = { modifier ->
+                inspected?.let { (x, y) ->
+                    InspectPanel(
+                        game, x, y, onClose = { inspected = null },
+                        onAction = { action ->
+                            val plan = game.apply(action)
+                            tell(plan.problem)
+                            Sounds.action(action, plan, city)
+                            game.takeEvents(::showEvent)
+                        },
+                        onLines = { linesOpen = true },
+                        maxHeight = screenHeight * INSPECT_SHARE,
+                        modifier = modifier,
+                        docked = inspectDocked,
+                    )
+                }
+            }
+            if (inspectDocked) {
+                DisposableEffect(Unit) { onDispose { sideFocused = false } }
+                inspect(
+                    Modifier.align(if (toolsRight) Alignment.TopStart else Alignment.TopEnd)
+                        .windowInsetsPadding(safe).dockSize().onFocusChanged { sideFocused = it.hasFocus }.focusGroup(),
+                )
+            }
             StatusStrip(
                 game, onMenu, paused, { paused = !paused }, speed, { speed = (speed + 1) % SPEEDS.size },
                 overlay != Overlay.None || choosingOverlay, { if (overlay != Overlay.None) viewTab = viewGroup(overlay); choosingOverlay = !choosingOverlay },
-                { budgetOpen = true }, { peopleOpen = true }, { eraShown = city.era },
+                { showPanel(SidePanel.Budget) }, { showPanel(SidePanel.People) }, { eraShown = city.era },
                 Sky.sun(sunStep, month).strength == 0f, layout.compact || layout.narrow,
                 twoLines = twoLines, withHistory = historyOnTop, onUndo = ::undo, onRedo = ::redo,
                 if (cameras.isNotEmpty()) {
@@ -1680,12 +1836,13 @@ private fun GameScreen(
                         .align(Alignment.TopCenter)
                         .onSizeChanged { stripSize = it }
                         .windowInsetsPadding(safe.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .then(beside)
                         .padding(gap)
                         // Two lines take the width, so their ends line up.
                         .then(if (twoLines) Modifier.fillMaxWidth() else Modifier)
                 },
                 cameras = cameras,
-                onDemand = { demandOpen = true },
+                onDemand = { showPanel(SidePanel.Demand) },
                 onNormalSpeed = { speed = 1 },
             )
             // Under the strip, however many lines it takes: what's holding the town back, then any message.
@@ -1694,6 +1851,7 @@ private fun GameScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = with(LocalDensity.current) { stripSize.height.toDp() })
                     .windowInsetsPadding(safe.only(WindowInsetsSides.Horizontal))
+                    .then(beside)
                     .padding(horizontal = gap),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1719,8 +1877,9 @@ private fun GameScreen(
                     MessageChip(stringResource(Res.string.paused_hint), { paused = false }, clickLabel = stringResource(Res.string.play))
                 }
                 // No way in shows the moment it's so and goes the moment a road's out, without waiting for the month to end.
+                val needsWayIn = figures(game) { it.needsWayIn() }
                 val advice = city.advice.filter { it.kind != AdviceKind.NO_WAY_IN }.let { rest ->
-                    if (city.needsWayIn()) listOf(Advice(AdviceKind.NO_WAY_IN)) + rest else rest
+                    if (needsWayIn) listOf(Advice(AdviceKind.NO_WAY_IN)) + rest else rest
                 }
                 AdviceLine(advice, { x, y -> camera.centreOn(x, y) })
                 message?.let { m ->
@@ -1728,19 +1887,6 @@ private fun GameScreen(
                         messageText(m),
                         if (m.x >= 0) ({ camera.centreOn(m.x, m.y) }) else null,
                     )
-                }
-            }
-            // Down the side away from the camera, or the side the player picked; on the right with no camera on either side.
-            val cutout = WindowInsets.displayCutout
-            val dir = LocalLayoutDirection.current
-            val px = LocalDensity.current
-            val toolsRight = when (settings.toolSide) {
-                ToolSide.Left -> false
-                ToolSide.Right -> true
-                ToolSide.Auto -> when {
-                    cutout.getLeft(px, dir) > 0 -> true
-                    cutout.getRight(px, dir) > 0 -> false
-                    else -> true
                 }
             }
             if (sideTools) {
@@ -1759,24 +1905,14 @@ private fun GameScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(safe.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    // On a large screen a tall tray stops short of the strip.
+                    .padding(top = if (layout.large) with(px) { stripSize.height.toDp() } else 0.dp)
+                    .then(besideTray)
                     .padding(gap),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(gap),
             ) {
-                inspected?.let { (x, y) ->
-                    InspectPanel(
-                        game, x, y, onClose = { inspected = null },
-                        onAction = { action ->
-                            val plan = game.apply(action)
-                            tell(plan.problem)
-                            Sounds.action(action, plan, city)
-                            game.takeEvents(::showEvent)
-                        },
-                        onLines = { linesOpen = true },
-                        maxHeight = screenHeight * INSPECT_SHARE,
-                        modifier = Modifier.widthIn(max = TRAY_WIDTH.dp).fillMaxWidth(),
-                    )
-                }
+                if (!inspectDocked) inspect(Modifier.widthIn(max = trayWidth(false)).fillMaxWidth())
                 if (tool == Tool.Transit && transitKind.line != 0) {
                     val tram = transitKind.line == 2
                     LineDraftBar(lineDraft.size, tram, { lineDraft = emptyList() }) {
@@ -1784,121 +1920,126 @@ private fun GameScreen(
                         lineDraft = emptyList()
                     }
                 }
-                val trayWidth = Modifier.widthIn(max = TRAY_WIDTH.dp)
-                // The map views: their tiles while choosing, then a line naming the one showing.
-                if (choosingOverlay || overlay != Overlay.None) {
-                    // Folded, the line names the view showing, so its kind's tiles are the ones looked at.
-                    val group = if (choosingOverlay) viewTab else viewGroup(overlay)
-                    ChoiceTray(
-                        atlas, overlayChoices(group), overlay, { overlay = it; choosingOverlay = false },
-                        folded = !choosingOverlay, onFold = { choosingOverlay = !it }, modifier = trayWidth,
-                        tabs = viewTabs(), tab = group, onTab = { if (it is ViewGroup) viewTab = it }, blank = stringResource(Res.string.overlayTitle),
-                        onClose = if (overlay == Overlay.None) null else ({ overlay = Overlay.None; choosingOverlay = false }),
-                    ) { if (overlay != Overlay.None) Legend(overlay.low.copy(alpha = max(overlay.low.alpha, 0.35f)), overlay.high.copy(alpha = 1f)) }
-                }
-                if (!choosingOverlay) {
-                    val tabs = toolTabs(tool, city)
-                    val fold = { f: Boolean -> trayFolded = f }
-                    // The tab open: a key stepping on to a kind in another tab takes the tab with it.
-                    val transitNow = if (transitTab in transitKind.groups) transitTab else transitKind.groups.first()
-                    val waterNow = if (waterTab in waterKind.groups) waterTab else waterKind.groups.first()
-                    val onTab = { t: Any -> openTab(t) }
-                    when (tool) {
-                        Tool.Inspect -> {}
-                        Tool.Zone -> ChoiceTray(atlas, zoneChoices(city, densityKind), zoneKind, { zoneKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab) {
-                            val chosen = densityKind.within(zoneKind, city)
-                            for (d in densitiesFor(zoneKind, city)) {
-                                TrayToggle(densityGlyph(d), stringResource(d.title), d == chosen) { densityKind = d }
+                val trayWidth = Modifier.widthIn(max = trayWidth(layout.large))
+                CompositionLocalProvider(LocalTrayRoom provides if (layout.large) screenHeight * TRAY_SHARE else null) {
+                    // The map views: their tiles while choosing, then a line naming the one showing.
+                    if (choosingOverlay || overlay != Overlay.None) {
+                        // Folded, the line names the view showing, so its kind's tiles are the ones looked at.
+                        val group = if (choosingOverlay) viewTab else viewGroup(overlay)
+                        ChoiceTray(
+                            atlas, overlayChoices(group), overlay, { overlay = it; choosingOverlay = false },
+                            folded = !choosingOverlay, onFold = { choosingOverlay = !it }, modifier = trayWidth,
+                            tabs = viewTabs(), tab = group, onTab = { if (it is ViewGroup) viewTab = it }, blank = stringResource(Res.string.overlayTitle),
+                            onClose = if (overlay == Overlay.None) null else ({ overlay = Overlay.None; choosingOverlay = false }),
+                        ) { if (overlay != Overlay.None) Legend(overlay.low.copy(alpha = max(overlay.low.alpha, 0.35f)), overlay.high.copy(alpha = 1f)) }
+                    }
+                    if (!choosingOverlay) {
+                        val tabs = toolTabs(tool, city)
+                        val fold = { f: Boolean -> trayFolded = f }
+                        // The tab open: a key stepping on to a kind in another tab takes the tab with it.
+                        val transitNow = if (transitTab in transitKind.groups) transitTab else transitKind.groups.first()
+                        val waterNow = if (waterTab in waterKind.groups) waterTab else waterKind.groups.first()
+                        val onTab = { t: Any -> openTab(t) }
+                        when (tool) {
+                            Tool.Inspect -> {}
+                            Tool.Zone -> ChoiceTray(atlas, zoneChoices(city, densityKind), zoneKind, { zoneKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab) {
+                                val chosen = densityKind.within(zoneKind, city)
+                                for (d in densitiesFor(zoneKind, city)) {
+                                    TrayToggle(densityGlyph(d), stringResource(d.title), d == chosen) { densityKind = d }
+                                }
                             }
-                        }
-                        Tool.Districts -> {
-                            game.revision
-                            // A district chosen that's since gone falls back to making a new one.
-                            if (districtChoice > 0 && city.districts.none { it.id == districtChoice }) districtChoice = NEW_DISTRICT
-                            val choices = listOf(
-                                Choice(NEW_DISTRICT, stringResource(Res.string.new_district), ChoiceIcon(glyph = Glyph.Plus)),
-                                Choice(0, stringResource(Res.string.erase_district), ChoiceIcon(glyph = Glyph.Erase)),
-                            ) + city.districts.map { d ->
-                                Choice(d.id, d.name, ChoiceIcon(back = lineColour(d.id), letters = d.name.take(2).uppercase()))
-                            } + Choice(DISTRICT_LIST, stringResource(Res.string.districts), ChoiceIcon(glyph = Glyph.List))
-                            ChoiceTray(
-                                atlas, choices, districtChoice, { if (it == DISTRICT_LIST) districtsOpen = true else districtChoice = it },
-                                trayFolded, fold, trayWidth, tabs, tool, onTab,
+                            Tool.Districts -> {
+                                game.revision
+                                // A district chosen that's since gone falls back to making a new one.
+                                if (districtChoice > 0 && city.districts.none { it.id == districtChoice }) districtChoice = NEW_DISTRICT
+                                val choices = listOf(
+                                    Choice(NEW_DISTRICT, stringResource(Res.string.new_district), ChoiceIcon(glyph = Glyph.Plus)),
+                                    Choice(0, stringResource(Res.string.erase_district), ChoiceIcon(glyph = Glyph.Erase)),
+                                ) + city.districts.map { d ->
+                                    Choice(d.id, d.name, ChoiceIcon(back = lineColour(d.id), letters = d.name.take(2).uppercase()))
+                                } + Choice(DISTRICT_LIST, stringResource(Res.string.districts), ChoiceIcon(glyph = Glyph.List))
+                                ChoiceTray(
+                                    atlas, choices, districtChoice, { if (it == DISTRICT_LIST) districtsOpen = true else districtChoice = it },
+                                    trayFolded, fold, trayWidth, tabs, tool, onTab,
+                                )
+                            }
+                            Tool.Road -> ChoiceTray(atlas, roadChoices(city), roadKind, { roadKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab) {
+                                if (roadKind.bridges) {
+                                    val kinds = bridgeChoices(city, rail = false)
+                                    TrayCycle(Glyph.Bridge, stringResource(Res.string.label_bridge_kind), stringResource(bridgeName(bridgeKind))) {
+                                        bridgeKind = kinds[(kinds.indexOf(bridgeKind) + 1) % kinds.size]
+                                    }
+                                }
+                                if (city.allowsTunnel(rail = false)) TrayToggle(Glyph.Tunnel, stringResource(Res.string.dig_tunnel), tunnelling) { tunnelling = !tunnelling }
+                                TrayToggle(Glyph.Pipe, stringResource(Res.string.road_with_pipes), roadPipes) { roadPipes = !roadPipes }
+                            }
+                            Tool.Rail -> ChoiceTray(atlas, railChoices(city), railKind, { railKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab) {
+                                if (railKind == RailKind.Track) {
+                                    val kinds = bridgeChoices(city, rail = true)
+                                    val shown = bridgeKind?.takeIf { it.rail }
+                                    TrayCycle(Glyph.Bridge, stringResource(Res.string.label_bridge_kind), stringResource(bridgeName(shown))) {
+                                        bridgeKind = kinds[(kinds.indexOf(shown) + 1) % kinds.size]
+                                    }
+                                    TrayToggle(Glyph.Tunnel, stringResource(Res.string.dig_tunnel), tunnelling) { tunnelling = !tunnelling }
+                                }
+                            }
+                            Tool.Port -> ChoiceTray(atlas, portChoices(city), portKind, { portKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
+                            Tool.Air -> ChoiceTray(atlas, airChoices(city), airKind, { airKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
+                            Tool.Transit -> ChoiceTray(atlas, transitChoices(city, transitNow), transitKind, {
+                                if (it.list) linesOpen = true
+                                else {
+                                    if (it != transitKind) lineDraft = emptyList()
+                                    transitKind = it
+                                    lastTransit[transitNow] = it
+                                }
+                            }, trayFolded, fold, trayWidth, tabs, transitNow, onTab)
+                            Tool.Traffic -> ChoiceTray(atlas, junctionChoices(city), junctionKind, { junctionKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
+                            Tool.Power -> ChoiceTray(atlas, powerChoices(city), powerKind, { powerKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
+                            Tool.Phone -> ChoiceTray(atlas, phoneChoices(city), phoneKind, { phoneKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
+                            Tool.Water -> ChoiceTray(
+                                atlas, waterChoices(city, waterNow), waterKind, { waterKind = it; lastWater[waterNow] = it },
+                                trayFolded, fold, trayWidth, tabs, waterNow, onTab,
                             )
+                            // One tab for each kind of service, each opening on the one used last.
+                            Tool.Services -> ChoiceTray(
+                                atlas, serviceChoices(city, serviceKind.group), serviceKind, { serviceKind = it; lastService[it.group] = it },
+                                trayFolded, fold, trayWidth, serviceTabs(city), serviceKind.group,
+                                { g -> if (g is ServiceGroup) serviceKind = lastService[g] ?: servicesIn(city).first { it.group == g } },
+                            )
+                            // Parks, sport and culture, the same way.
+                            Tool.Leisure -> ChoiceTray(
+                                atlas, serviceChoices(city, leisureKind.group), leisureKind, { leisureKind = it; lastService[it.group] = it },
+                                trayFolded, fold, trayWidth, serviceTabs(city, leisure = true), leisureKind.group,
+                                { g -> if (g is ServiceGroup) leisureKind = lastService[g] ?: servicesIn(city, leisure = true).first { it.group == g } },
+                            )
+                            Tool.Bulldoze -> ChoiceTray(atlas, bulldozeChoices(city), bulldozeKind, { bulldozeKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
                         }
-                        Tool.Road -> ChoiceTray(atlas, roadChoices(city), roadKind, { roadKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab) {
-                            if (roadKind.bridges) {
-                                val kinds = bridgeChoices(city, rail = false)
-                                TrayCycle(Glyph.Bridge, stringResource(Res.string.label_bridge_kind), stringResource(bridgeName(bridgeKind))) {
-                                    bridgeKind = kinds[(kinds.indexOf(bridgeKind) + 1) % kinds.size]
-                                }
-                            }
-                            if (city.allowsTunnel(rail = false)) TrayToggle(Glyph.Tunnel, stringResource(Res.string.dig_tunnel), tunnelling) { tunnelling = !tunnelling }
-                            TrayToggle(Glyph.Pipe, stringResource(Res.string.road_with_pipes), roadPipes) { roadPipes = !roadPipes }
-                        }
-                        Tool.Rail -> ChoiceTray(atlas, railChoices(city), railKind, { railKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab) {
-                            if (railKind == RailKind.Track) {
-                                val kinds = bridgeChoices(city, rail = true)
-                                val shown = bridgeKind?.takeIf { it.rail }
-                                TrayCycle(Glyph.Bridge, stringResource(Res.string.label_bridge_kind), stringResource(bridgeName(shown))) {
-                                    bridgeKind = kinds[(kinds.indexOf(shown) + 1) % kinds.size]
-                                }
-                                TrayToggle(Glyph.Tunnel, stringResource(Res.string.dig_tunnel), tunnelling) { tunnelling = !tunnelling }
-                            }
-                        }
-                        Tool.Port -> ChoiceTray(atlas, portChoices(city), portKind, { portKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
-                        Tool.Air -> ChoiceTray(atlas, airChoices(city), airKind, { airKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
-                        Tool.Transit -> ChoiceTray(atlas, transitChoices(city, transitNow), transitKind, {
-                            if (it.list) linesOpen = true
-                            else {
-                                if (it != transitKind) lineDraft = emptyList()
-                                transitKind = it
-                                lastTransit[transitNow] = it
-                            }
-                        }, trayFolded, fold, trayWidth, tabs, transitNow, onTab)
-                        Tool.Traffic -> ChoiceTray(atlas, junctionChoices(city), junctionKind, { junctionKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
-                        Tool.Power -> ChoiceTray(atlas, powerChoices(city), powerKind, { powerKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
-                        Tool.Phone -> ChoiceTray(atlas, phoneChoices(city), phoneKind, { phoneKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
-                        Tool.Water -> ChoiceTray(
-                            atlas, waterChoices(city, waterNow), waterKind, { waterKind = it; lastWater[waterNow] = it },
-                            trayFolded, fold, trayWidth, tabs, waterNow, onTab,
-                        )
-                        // One tab for each kind of service, each opening on the one used last.
-                        Tool.Services -> ChoiceTray(
-                            atlas, serviceChoices(city, serviceKind.group), serviceKind, { serviceKind = it; lastService[it.group] = it },
-                            trayFolded, fold, trayWidth, serviceTabs(city), serviceKind.group,
-                            { g -> if (g is ServiceGroup) serviceKind = lastService[g] ?: servicesIn(city).first { it.group == g } },
-                        )
-                        // Parks, sport and culture, the same way.
-                        Tool.Leisure -> ChoiceTray(
-                            atlas, serviceChoices(city, leisureKind.group), leisureKind, { leisureKind = it; lastService[it.group] = it },
-                            trayFolded, fold, trayWidth, serviceTabs(city, leisure = true), leisureKind.group,
-                            { g -> if (g is ServiceGroup) leisureKind = lastService[g] ?: servicesIn(city, leisure = true).first { it.group == g } },
-                        )
-                        Tool.Bulldoze -> ChoiceTray(atlas, bulldozeChoices(city), bulldozeKind, { bulldozeKind = it }, trayFolded, fold, trayWidth, tabs, tool, onTab)
                     }
                 }
                 if (!sideTools) {
                     ToolBar(tool.group, ::pickGroup, game.canUndo, game.canRedo, ::undo, ::redo, vertical = false, compact = compactTools, modifier = trayWidth, withHistory = !historyOnTop, focus = toolsFocus)
                 }
             }
-            if (budgetOpen) BudgetWindow(game, { budgetOpen = false }) { budgetOpen = false; ordinancesOpen = true }
-            if (ordinancesOpen) OrdinancesWindow(game) { ordinancesOpen = false }
-            edgeAsk?.let { road ->
-                EdgeLinkWindow(
-                    onLink = { edgeAsk = null; applyAction(road.copy(link = true)) },
-                    onKeep = { edgeAsk = null; applyAction(road.copy(link = false)) },
-                    onClose = { edgeAsk = null },
-                )
+            // The windows over the map, over a docked or a wide panel too.
+            Box(Modifier.fillMaxSize().zIndex(2f)) {
+                if (!docks && SidePanel.Budget in panels.open) panel(SidePanel.Budget)
+                if (ordinancesOpen) OrdinancesWindow(game) { ordinancesOpen = false }
+                edgeAsk?.let { road ->
+                    EdgeLinkWindow(
+                        onLink = { edgeAsk = null; applyAction(road.copy(link = true)) },
+                        onKeep = { edgeAsk = null; applyAction(road.copy(link = false)) },
+                        onClose = { edgeAsk = null },
+                    )
+                }
+                if (linesOpen) LinesWindow(game) { linesOpen = false }
+                if (districtsOpen) DistrictsWindow(game) { districtsOpen = false }
+                if (!docks && SidePanel.Graphs in panels.open) panel(SidePanel.Graphs)
+                eraShown?.let { EraWindow(game, it, { eraShown = null; chronicleOpen = true }) { eraShown = null } }
+                if (chronicleOpen) ChronicleWindow(game, { x, y -> chronicleOpen = false; camera.centreOn(x, y) }) { chronicleOpen = false }
+                if (!docks && SidePanel.People in panels.open) panel(SidePanel.People)
+                if (!docks && SidePanel.Opinion in panels.open) panel(SidePanel.Opinion)
+                if (!docks && SidePanel.Demand in panels.open) panel(SidePanel.Demand)
             }
-            if (linesOpen) LinesWindow(game) { linesOpen = false }
-            if (districtsOpen) DistrictsWindow(game) { districtsOpen = false }
-            if (graphsOpen) GraphsWindow(game) { graphsOpen = false }
-            eraShown?.let { EraWindow(game, it, { eraShown = null; chronicleOpen = true }) { eraShown = null } }
-            if (chronicleOpen) ChronicleWindow(game, { x, y -> chronicleOpen = false; camera.centreOn(x, y) }) { chronicleOpen = false }
-            if (peopleOpen) PeopleWindow(game, { peopleOpen = false; graphsOpen = true }, { peopleOpen = false; opinionOpen = true }) { peopleOpen = false }
-            if (opinionOpen) OpinionWindow(game, { x, y -> opinionOpen = false; camera.centreOn(x, y) }) { opinionOpen = false }
-            if (demandOpen) DemandWindow(game) { demandOpen = false }
         }
         }
     }
@@ -1928,8 +2069,8 @@ private const val KEY_PAN_DP = 600f
 private const val KEY_ZOOM = 1.5f
 
 
-/** The widest the toolbar and its tray go along the bottom. */
-private const val TRAY_WIDTH = 520
+/** The height from which the tools down the side stay clear of the strip. */
+private const val RAIL_FULL = 700
 
 /** The most of the screen's height the inspect card's figures take before they scroll. */
 private const val INSPECT_SHARE = 0.4f

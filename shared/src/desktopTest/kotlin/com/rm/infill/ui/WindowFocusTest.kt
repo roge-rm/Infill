@@ -3,6 +3,7 @@ package com.rm.infill.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -41,10 +42,15 @@ import kotlin.test.assertTrue
 /** The keys in a window, drawn off screen over a button behind it. What has the keys is found by pressing Enter. */
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class WindowFocusTest {
-    private inner class Play(keyed: Boolean, buttons: List<String> = listOf("one", "two")) {
+    private inner class Play(keyed: Boolean, buttons: List<String> = listOf("one", "two"), columns: Int = 1, private val docks: Boolean = false, private val firstAtEnd: Boolean = false) {
         private var open by mutableStateOf(false)
         private var over by mutableStateOf(false)
         private var clicked: String? = null
+        private var gone by mutableStateOf<String?>(null)
+
+        // Docked beside the map, or wide over it.
+        private var docked by mutableStateOf(true)
+        private var keysIn = false
         private val behind = FocusRequester()
         private lateinit var focus: FocusManager
         private lateinit var input: InputModeManager
@@ -70,9 +76,13 @@ class WindowFocusTest {
                             .onPreviewKeyEvent { it.key == Key.Tab && it.type == KeyEventType.KeyDown && WindowTab.press() },
                     ) {
                         Box(Modifier.size(40.dp).focusRequester(behind).clickable { clicked = "behind" })
-                        if (open) WindowFrame("Window", { clicked = "close" }, help = "money") {
-                            for (b in buttons) Box(Modifier.size(40.dp).clickable { clicked = b })
-                        }
+                        val dock = if (docks) Dock(docked, true, { false }, { keysIn = it }) { clicked = "switch" } else null
+                        if (open) CompositionLocalProvider(LocalDock provides dock) { WindowFrame("Window", { clicked = "close" }, help = "money", columns = columns) {
+                            for (b in buttons) if (b != gone) {
+                                Box(Modifier.padding(start = if (firstAtEnd && b == buttons[0]) 300.dp else 0.dp).size(40.dp).clickable { clicked = b })
+                            }
+                        } }
+                        if (docks) Box(Modifier.size(40.dp).clickable { clicked = "bar" })
                         if (over) WindowFrame("Over", { clicked = "over close" }) {
                             Box(Modifier.size(40.dp).clickable { clicked = "over" })
                         }
@@ -120,6 +130,19 @@ class WindowFocusTest {
             frames()
         }
 
+        /** Takes a button away, as a bond that can't be sold any more is. */
+        fun take(button: String) {
+            gone = button
+            frames()
+        }
+
+        fun goWide() {
+            docked = false
+            frames()
+        }
+
+        fun keysInPanel() = keysIn
+
         fun focusBehind() {
             input.requestInputMode(InputMode.Keyboard)
             behind.requestFocus()
@@ -131,7 +154,7 @@ class WindowFocusTest {
             frames()
         }
 
-        private fun key(k: Key, shift: Boolean = false) {
+        fun key(k: Key, shift: Boolean = false) {
             scene.sendKeyEvent(KeyEvent(k, KeyEventType.KeyDown, isShiftPressed = shift))
             scene.sendKeyEvent(KeyEvent(k, KeyEventType.KeyUp, isShiftPressed = shift))
             frames()
@@ -157,9 +180,9 @@ class WindowFocusTest {
         }
     }
 
-    private fun play(keyed: Boolean, buttons: List<String> = listOf("one", "two"), test: Play.() -> Unit) {
+    private fun play(keyed: Boolean, buttons: List<String> = listOf("one", "two"), columns: Int = 1, docks: Boolean = false, firstAtEnd: Boolean = false, test: Play.() -> Unit) {
         WindowTab.appFocused = false
-        val p = Play(keyed, buttons)
+        val p = Play(keyed, buttons, columns, docks, firstAtEnd)
         try {
             p.frames()
             p.test()
@@ -269,6 +292,29 @@ class WindowFocusTest {
         }
     }
 
+    // The scene is 800 wide, so four even buttons go two to a column.
+    @Test
+    fun tabGoesDownOneColumnThenTheNext() = play(keyed = true, buttons = listOf("one", "two", "three", "four"), columns = 2) {
+        open()
+        for (b in listOf("one", "two", "three", "four")) {
+            assertEquals(b, at())
+            tab()
+        }
+        assertEquals("help", at())
+    }
+
+    @Test
+    fun arrowsMoveAcrossColumns() = play(keyed = true, buttons = listOf("one", "two", "three", "four"), columns = 2) {
+        open()
+        assertEquals("one", at())
+        move(FocusDirection.Right)
+        assertEquals("three", at())
+        move(FocusDirection.Down)
+        assertEquals("four", at())
+        move(FocusDirection.Left)
+        assertEquals("two", at())
+    }
+
     @Test
     fun goingUpAlwaysLandsOnAButton() {
         for (keyed in listOf(true, false)) play(keyed) {
@@ -282,5 +328,80 @@ class WindowFocusTest {
                 assertFalse(now == null || now == "behind", "up $it, keyed $keyed: $now")
             }
         }
+    }
+
+    @Test
+    fun aDockedWindowLeavesTheKeysAndTabGoesInAndOut() = play(keyed = true, docks = true) {
+        focusBehind()
+        open()
+        assertEquals("behind", at())
+        assertFalse(keysInPanel())
+        for (b in listOf("help", "switch", "close", "one", "two")) {
+            tab()
+            assertEquals(b, at())
+            assertTrue(keysInPanel())
+        }
+        tab()
+        assertEquals("bar", at())
+        assertFalse(keysInPanel())
+        tab(shift = true)
+        assertEquals("two", at())
+        repeat(5) { tab(shift = true) }
+        assertEquals("behind", at())
+        assertFalse(keysInPanel())
+    }
+
+    // As the budget's "Sell a bond" does once the town can't sell another.
+    @Test
+    fun aButtonThatGoesLeavesTheKeysInItsWindow() {
+        for (wide in listOf(false, true)) play(keyed = true, docks = true) {
+            focusBehind()
+            open()
+            if (wide) goWide() else repeat(4) { tab() }
+            assertEquals("one", at())
+            take("one")
+            assertTrue(keysInPanel() || wide)
+            // One Enter too many presses nothing.
+            assertEquals(null, at())
+            // Tab and the arrows go on from there.
+            if (wide) tab() else key(Key.DirectionDown)
+            assertEquals("two", at())
+            tab(shift = true)
+            assertEquals("close", at())
+        }
+    }
+
+    @Test
+    fun openedWideADockedWindowHoldsTheKeys() = play(keyed = true, docks = true) {
+        focusBehind()
+        open()
+        goWide()
+        assertEquals("one", at())
+        tab()
+        tab()
+        assertEquals("help", at())
+        repeat(4) {
+            tab()
+            assertFalse(at() in listOf("behind", "bar", null))
+        }
+    }
+
+    // As the budget's tax buttons are, at the far end of their row over a button that starts at the near end.
+    @Test
+    fun theKeysStartOnTheFirstButtonInReadingOrder() {
+        for (keyed in listOf(true, false)) play(keyed, firstAtEnd = true) {
+            if (!keyed) touch()
+            open()
+            if (!keyed) tab()
+            assertEquals("one", at(), "keyed $keyed")
+            tab()
+            assertEquals("two", at())
+        }
+    }
+
+    @Test
+    fun aWindowWithNoButtonsStartsInItsTitle() = play(keyed = true, buttons = emptyList()) {
+        open()
+        assertEquals("help", at())
     }
 }

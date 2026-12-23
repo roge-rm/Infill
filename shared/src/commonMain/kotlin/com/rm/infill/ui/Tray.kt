@@ -1,5 +1,8 @@
 package com.rm.infill.ui
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +36,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -38,12 +44,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rm.infill.map.Atlas
@@ -65,6 +76,7 @@ import com.rm.infill.res.earned_exhibition
 import com.rm.infill.res.earned_tower
 import com.rm.infill.res.earned_conservatory
 import com.rm.infill.res.earned_museum
+import com.rm.infill.res.list_join
 import com.rm.infill.res.name_colon_value
 import com.rm.infill.res.choice_building
 import com.rm.infill.res.close_view
@@ -105,7 +117,15 @@ class ChoiceIcon(
 class TrayTab(val key: Any, val title: String, val glyph: Glyph)
 
 /** One of a tool's choices, as the tray shows it. */
-class Choice<T>(val value: T, val name: String, val icon: ChoiceIcon, val detail: String? = null)
+class Choice<T>(
+    val value: T, val name: String, val icon: ChoiceIcon,
+    /** Its price and size, or with [need], what it takes to earn it. */
+    val detail: String? = null,
+    val need: Boolean = false,
+)
+
+/** The most height a tray takes on a large screen with names on its tiles. Null on smaller ones, with only pictures. */
+val LocalTrayRoom = staticCompositionLocalOf<Dp?> { null }
 
 /**
  * A tool's choices as a grid of tiles that wraps rather than scrolls, under a
@@ -131,7 +151,14 @@ fun <T> ChoiceTray(
 ) {
     val c = Infill.colors
     val current = choices.firstOrNull { it.value == selected }
-    ChromeBox(modifier) {
+    val most = LocalTrayRoom.current
+    // The height there is for the whole tray, in pixels, noted before the tiles are measured.
+    val total = remember { intArrayOf(0) }
+    val noted = modifier.layout { measurable, constraints ->
+        total[0] = constraints.maxHeight
+        measurable.measure(constraints).let { layout(it.width, it.height) { it.place(0, 0) } }
+    }
+    ChromeBox(noted) {
         Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (!folded && tabs.size > 1) {
                 // A few side by side with their names; more stack the name under the drawing to fit.
@@ -155,9 +182,10 @@ fun <T> ChoiceTray(
                 Column(Modifier.weight(1f)) {
                     Text(
                         current?.name ?: blank, color = if (current == null) c.textDim else c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        // Closer on a large screen, to leave the tiles the height.
+                        lineHeight = if (most != null) 19.sp else TextUnit.Unspecified, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    current?.detail?.let { Text(it, color = c.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    current?.detail?.let { Text(it, color = c.textDim, fontSize = 12.sp, lineHeight = if (most != null) 16.sp else TextUnit.Unspecified, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 extras()
                 onClose?.let {
@@ -172,13 +200,20 @@ fun <T> ChoiceTray(
             }
             if (!folded) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val named = if (most == null) null else namedTiles(choices, constraints.maxWidth, namedRoom(with(LocalDensity.current) { most.roundToPx() }, total[0], constraints.maxHeight))
+                    if (named != null) {
+                        NamedTiles(atlas, choices, selected, named, onChoose)
+                        return@BoxWithConstraints
+                    }
                     // As many tiles as fit across, stretched to fill the row.
-                    val gap = 4.dp
+                    val gap = TILE_GAP
                     val across = max(1, ((maxWidth + gap) / (TILE + gap)).toInt())
                     // Rounded down to whole pixels, so the last tile doesn't spill onto a row of its own.
                     val density = LocalDensity.current
                     val tile = with(density) { min(((maxWidth - gap * (across - 1)) / across).toPx().toInt().toFloat(), TILE_MOST.toPx()).toDp() }
                     FlowRow(
+                        // Up and down only past the room there is.
+                        Modifier.verticalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(gap),
                         verticalArrangement = Arrangement.spacedBy(gap),
                         maxItemsInEachRow = across,
@@ -190,6 +225,94 @@ fun <T> ChoiceTray(
                 }
             }
         }
+    }
+}
+
+/** The space between tiles, the narrowest and widest one with a name goes, and round and between its picture and name. */
+private val TILE_GAP = 4.dp
+private val NAMED_LEAST = 116.dp
+private val NAMED_MOST = 300.dp
+private val NAMED_PICTURE = 36.dp
+private val NAMED_PAD = 4.dp
+private val NAMED_BETWEEN = 7.dp
+
+private val CLOSE_LINES = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+private val NAME_STYLE = TextStyle(fontSize = 13.sp, lineHeight = 15.sp, lineHeightStyle = CLOSE_LINES, fontWeight = FontWeight.Medium)
+private val DETAIL_STYLE = TextStyle(fontSize = 12.sp, lineHeight = 14.sp, lineHeightStyle = CLOSE_LINES)
+
+/** The tiles for [choices] with their names in a tray this size, in pixels, or null if they don't all fit. */
+@Composable
+private fun namedTiles(choices: List<Choice<*>>, width: Int, room: Int): TrayTiles? {
+    val measurer = rememberTextMeasurer(0)
+    val density = LocalDensity.current
+    val words = choices.map { Triple(it.name, it.detail, it.need) }
+    return remember(words, width, room, density, measurer) {
+        with(density) {
+            val picture = NAMED_PICTURE.roundToPx()
+            val pad = NAMED_PAD.roundToPx()
+            val beside = pad * 2 + picture + NAMED_BETWEEN.roundToPx()
+            // How high the words are in this width, or null past this many lines or with a word broken.
+            fun high(text: String, style: TextStyle, lines: Int, across: Int): Int? {
+                val laid = measurer.measure(text, style, constraints = Constraints(maxWidth = across))
+                return laid.size.height.takeIf { laid.lineCount <= lines && laid.multiParagraph.intrinsics.minIntrinsicWidth <= across }
+            }
+            trayTiles(width, room, choices.size, TILE_GAP.roundToPx(), NAMED_LEAST.roundToPx(), NAMED_MOST.roundToPx()) { tile ->
+                var most = picture
+                for ((name, detail, need) in words) {
+                    val first = high(name, NAME_STYLE, 2, tile - beside) ?: return@trayTiles null
+                    val second = if (detail == null) 0 else high(detail, DETAIL_STYLE, if (need) 3 else 1, tile - beside) ?: return@trayTiles null
+                    most = max(most, first + second)
+                }
+                most + pad * 2
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> NamedTiles(atlas: TileAtlas?, choices: List<Choice<T>>, selected: T, tiles: TrayTiles, onChoose: (T) -> Unit) {
+    val density = LocalDensity.current
+    val size = with(density) { DpSize(tiles.width.toDp(), tiles.height.toDp()) }
+    Column(verticalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+        for (row in choices.chunked(tiles.across)) Row(horizontalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+            for (choice in row) NamedTile(atlas, choice, choice.value == selected, Modifier.size(size)) { onChoose(choice.value) }
+        }
+    }
+}
+
+/** A choice's picture with its name and price beside it. */
+@Composable
+private fun NamedTile(atlas: TileAtlas?, choice: Choice<*>, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = Infill.colors
+    val said = choice.detail?.let { stringResource(Res.string.list_join, choice.name, it) } ?: choice.name
+    Box(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (on) c.accent else c.button)
+            .semantics { contentDescription = said; selected = on }
+            .clickable(role = Role.Tab, onClick = onClick),
+    ) {
+        // The tile says the words itself, so screen readers skip them here.
+        Row(
+            Modifier.fillMaxSize().clearAndSetSemantics { }.padding(NAMED_PAD),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(NAMED_BETWEEN),
+        ) {
+            ChoicePicture(atlas, choice.icon, Modifier.size(NAMED_PICTURE))
+            Column(Modifier.weight(1f)) {
+                BasicText(choice.name, style = NAME_STYLE.copy(color = if (on) c.onAccent else c.text))
+                choice.detail?.let { BasicText(it, style = DETAIL_STYLE.copy(color = if (on) c.onAccent else c.textDim)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoicePicture(atlas: TileAtlas?, icon: ChoiceIcon, modifier: Modifier) {
+    val textColour = Infill.colors.text
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) { drawChoice(atlas, icon, textColour) }
+        icon.letters?.let { Text(it, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
     }
 }
 
@@ -305,7 +428,6 @@ internal fun TabButton(tab: TrayTab, on: Boolean, stacked: Boolean, modifier: Mo
 @Composable
 fun ChoiceTile(atlas: TileAtlas?, icon: ChoiceIcon, name: String, on: Boolean, side: Dp, onClick: (() -> Unit)?) {
     val c = Infill.colors
-    val textColour = c.text
     Box(
         Modifier
             .size(side)
@@ -317,10 +439,7 @@ fun ChoiceTile(atlas: TileAtlas?, icon: ChoiceIcon, name: String, on: Boolean, s
             )
             .padding(if (side < 40.dp) 2.dp else 4.dp),
         contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) { drawChoice(atlas, icon, textColour) }
-        icon.letters?.let { Text(it, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-    }
+    ) { ChoicePicture(atlas, icon, Modifier.fillMaxSize()) }
 }
 
 private fun DrawScope.drawChoice(atlas: TileAtlas?, icon: ChoiceIcon, textColour: Color) {
@@ -601,7 +720,7 @@ fun phoneChoices(city: City): List<Choice<PhoneKind>> = phoneKindsIn(city).map {
 @Composable
 fun serviceChoices(city: City, group: ServiceGroup): List<Choice<ServiceKind>> = servicesIn(city, group.leisure).filter { it.group == group }.map { k ->
     when {
-        k.type?.landmark == true && !city.allows(k.type) -> Choice(k, stringResource(k.title), building(k.type), stringResource(landmarkNeed(k.type)))
+        k.type?.landmark == true && !city.allows(k.type) -> Choice(k, stringResource(k.title), building(k.type), stringResource(landmarkNeed(k.type)), need = true)
         k == ServiceKind.PlantTrees -> Choice(k, stringResource(k.title), ChoiceIcon(intArrayOf(Atlas.FOREST)), perTile(Prices.PLANT_TREES))
         k.type == null -> Choice(k, stringResource(k.title), ChoiceIcon(intArrayOf(Atlas.ROAD_STREET + ACROSS, Atlas.STREET_TREES)), perTile(Prices.STREET_TREE))
         // Green space laid a tile at a time is priced by the tile.
